@@ -155,3 +155,21 @@ Evidence: run 1 [console](evidence/revised-gates/passive-checkpoint/run1/console
 - **Run 2:** one save over 200 ms: `crates/core/flags/defs.rs` (1,129 pieces, 286,017 bytes, large), 220.429 ms total (write 139.3 ms, commit 30.3 ms), with no checkpoint overlap. Slow commits still remain (10 over 20 ms, max 101.421 ms); none overlapped a checkpoint call, 5 were large files and 5 were not large.
 
 **Unproven.** The checkpoint calls do not explain most slow commits or slow saves. Run 1's much heavier disk load (p95 disk time 1,017% versus 234%) and multi-second checkpoint/write stalls point to storage or system interference, but the cause is not isolated. Each configuration ran once; background CPU load from other processes was not measured separately from the logged system CPU total.
+
+## Collision diagnostic round (prepared; full runs pending)
+
+A separate probe process `probe.py` runs without SQLite. Every 250 ms it writes 4,096 bytes at offset 0 of its own file on D (`target/diag-probe.bin`) and flushes with `os.fsync`, logging due time, start time, write duration and flush duration. A second thread samples the D physical disk's `% Disk Time`, queue length, read/write bytes per second and transfers per second, plus the five programs with the highest `IO Data Bytes/sec`, once per second. All probe timestamps and durations use the UTC `time.time_ns` clock. The benchmark console now also prints `epoch_unix_ms=`, so `saves.csv` and `checkpoints.csv` map onto that same UTC clock. Limits, schema, sync lock, retry and corpus were not changed.
+
+`run_diagnostic.py` runs four 10-minute collisions in the approved order — normal checkpoints, checkpoints in the parent (`--passive-checkpoint`), normal checkpoints, parent checkpoints — and writes `console.txt`, `saves.csv`, `checkpoints.csv` (parent runs), `probe.csv`, `io.csv` and `meta.txt` to `evidence/diagnostic-round/run1..run4`. From the repository root:
+
+```powershell
+python experiments/sqlite-contention/run_diagnostic.py
+```
+
+It refuses to write into an existing non-empty run directory. The 30-second trial mode stops both processes and writes to `evidence/diagnostic-round/trial`:
+
+```powershell
+python experiments/sqlite-contention/run_diagnostic.py --trial-seconds 30
+```
+
+**Tested. 30-second trial only; full four-run diagnostic has not been run.** The trial produced 144 probe cycles and 33 one-second I/O samples; write took p50 0.045 ms / max 0.287 ms, flush p50 1.032 ms / max 2.284 ms, and I/O sample spacing averaged 1,000.0 ms (min 999.5 ms, max 1,000.7 ms). The harness printed `epoch_unix_ms` inside both probe logs' time ranges, the killed harness left no `sqlite-contention` processes alive, and the committed trial logs contain no private paths or window titles. Trial evidence: [console](evidence/diagnostic-round/trial/console.txt), [probe CSV](evidence/diagnostic-round/trial/probe.csv), [I/O CSV](evidence/diagnostic-round/trial/io.csv), [metadata](evidence/diagnostic-round/trial/meta.txt). Full diagnostic results and the probe/save comparison remain pending; issue 4 and milestone 1.1 stay on hold.
