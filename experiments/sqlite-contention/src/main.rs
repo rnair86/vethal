@@ -112,6 +112,7 @@ fn thresholds() {
 }
 #[test]
 fn held() -> Result<()> {
+    fs::create_dir_all("target")?;
     let path = "target/held.lock";
     let guard = File::create(path)?;
     guard.lock()?;
@@ -259,13 +260,16 @@ fn main() -> Result<()> {
             )?;
         }
     }
-    let mut all = Vec::new();
-    let (mut errors, mut mixed, mut retries, mut queries) = (0, 0, 0, 0);
     let results: Vec<_> = children
         .into_iter()
         .map(|child| child.wait_with_output())
         .collect();
     db.execute("DELETE FROM index_meta WHERE key='benchmark'", [])?;
+    report(results)
+}
+fn report(results: Vec<std::io::Result<std::process::Output>>) -> Result<()> {
+    let mut all = Vec::new();
+    let (mut errors, mut mixed, mut retries, mut queries) = (0, 0, 0, 0);
     for result in results {
         let output = result?;
         if !output.status.success() {
@@ -300,6 +304,9 @@ mod tests {
     #[test]
     fn missing_paths() {
         assert!(paths(&[]).is_err());
+        for (a, b) in [("--wrong", "--corpus"), ("--work-dir", "--wrong")] {
+            assert!(paths(&[a.into(), ".".into(), b.into(), "Cargo.toml".into()]).is_err());
+        }
         for (dir, file) in [("target/missing", "Cargo.toml"), ("target", "missing")] {
             assert!(
                 paths(&[
@@ -348,6 +355,7 @@ fn replacement() -> Result<()> {
 }
 #[test]
 fn rejects_unrelated_database() -> Result<()> {
+    fs::create_dir_all("target")?;
     let dir = Path::new("target").join(format!("guard-{}", rand::random::<u64>()));
     fs::create_dir(&dir)?;
     File::create_new(dir.join("sync.lock"))?;
@@ -374,6 +382,7 @@ fn writer_db(dir: &Path, run: &str) -> Result<Connection> {
 }
 #[test]
 fn minimum_corpus() -> Result<()> {
+    fs::create_dir_all("target")?;
     let path = Path::new("target/min.jsonl");
     let rows = (0..49)
         .map(|i| format!("[\"{i}\",\"s\",\"c\"]\n"))
@@ -427,4 +436,32 @@ fn burst(
     }
     lock.unlock()?;
     Ok((retries, times))
+}
+#[test]
+fn incomplete_or_failed_child() -> Result<()> {
+    let mut failed = Command::new(env::current_exe()?)
+        .arg("--invalid-test-option")
+        .output()?;
+    assert!(!failed.status.success());
+    let sample = |n: usize, q: u64| serde_json::to_vec(&(vec![1u64; n], 0, 0, 0, q)).unwrap();
+    failed.stdout = sample(1800, 2700);
+    assert_eq!(
+        report(vec![Ok(failed)]).unwrap_err().to_string(),
+        "child failed"
+    );
+    for (n, q) in [
+        (1799, 2700),
+        (1800, 2699),
+        (1800, 2700),
+        (1801, 2700),
+        (1800, 2701),
+    ] {
+        let output = std::process::Output {
+            status: Default::default(),
+            stdout: sample(n, q),
+            stderr: vec![],
+        };
+        assert_eq!(report(vec![Ok(output)]).is_ok(), (n, q) == (1800, 2700));
+    }
+    Ok(())
 }
