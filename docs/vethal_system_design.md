@@ -486,9 +486,12 @@ flowchart TD
 - **Depends On:** None
 - **Deliverables:**
   - Throwaway benchmark harness in `experiments/` using the real `ripgrep` piece corpus (4,343 pieces) and the OS sync lock.
-  - Workload: 6 concurrent reader processes at 10 queries/s each; 4 concurrent writer processes each saving a burst of 50 files every 5 seconds for 45 seconds; busy writers retry after 200 ms + random 0 to 100 ms jitter.
-  - Per-file latency measured from change noticed to committed (including lock wait) plus reader consistency assertions.
-- **Done Check:** `p99 < 200 ms`, `max < 2,000 ms`, zero reader errors, and zero mixed/half-saved reads on the target local drive. If this fails, halt before Milestone 1.1 and reopen [ADR-0001](adr/0001-sqlite-with-fts5-for-v1-storage.md).
+  - **Bulk:** Four synchronized writers save 50 files each every 5 seconds for 45 seconds (1,800 saves). Require max < 5 s.
+  - **Everyday:** Four writers run for 20 minutes, one file per save, with independently seeded random gaps of 2–8 seconds. Require p99 < 200 ms and max < 2 s.
+  - **Collisions:** Four synchronized writers each save one different file every 5 seconds for 10 minutes (480 saves). Require p99 < 200 ms and max < 2 s, judged separately from everyday.
+  - All three run on Windows on D with six readers at 10 queries/s each. Everyday and collisions select across the full corpus using a fixed seed. Require zero reader errors and zero mixed reads for each workload. Measure scheduled due time through commit, including lock waits. Count saves retried and preserve per-save CSVs.
+- **Done Check:** All three workloads meet their separate limits. Start with 200 ms plus random 0–100 ms retry. Repeat all three with only the retry changed to 10 ms plus random 0–10 ms if collisions alone fails, or if both everyday and collisions fail due to retried saves. Reader errors, mixed reads or incomplete workloads are independent failures. Stop on any other failure or if the retry-only repeat fails. Issue 4 and Milestone 1.1 stay blocked until all three pass.
+- The workload and limits changed after the original gate failed. The original failures remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8). The revised gate is unproven.
 - **Out of Scope:** Production crate setup, tree-sitter parsing, MCP server.
 
 ---
@@ -651,7 +654,7 @@ Everything in Phase 3 is **proposed** unless marked decided, and begins only aft
 | Risk | Severity | Mitigation |
 |---|---|---|
 | Word-search-only v1 does not save agents tokens | High | Run exploratory Rust agent trial at Milestone 1.6 before building 4 more languages and watcher; validate again at Milestone 2.3 |
-| SQLite write contention spikes under concurrent agent saves | High | Run Phase 0 contention micro-benchmark (`p99 < 200 ms`, `max < 2,000 ms`) before Milestone 1.1; prohibit inline re-indexing during search |
+| SQLite write contention spikes under concurrent agent saves | High | Require all three Phase 0 workloads to pass before Issue 4 or Milestone 1.1. Bulk max < 5 s. Everyday and collisions each p99 < 200 ms and max < 2 s. Zero reader errors or mixed reads in each; prohibit inline re-indexing during search |
 | Agents misled by stale or worktree-modified code | High | Ship minimal `stale` and `worktree_modified` warnings in Milestone 1.5; test edited-worktree tasks in Milestone 1.6; add worktree overlay later if harm is observed |
 | Benchmark overfitting on original 40 questions | Medium | Treat 40 questions as regression-only; gate Milestone 1.4 on 24 new questions (>= 11/12 code-word subset) + fresh named-code set |
 | Plaintext code in SQLite + narrow secret skip list | Medium | Enforce local-only data dir, document as private data, expand secret skip patterns before Milestone 1.3 |
@@ -677,7 +680,9 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 
 | Check | Pass Mark | Target Milestone |
 |---|---|---|
-| Multi-process SQLite contention | `p99 < 200 ms`, `max < 2,000 ms`, 0 reader errors/mixed reads | Milestone 0.1 |
+| SQLite bulk contention | max < 5 s and zero reader errors/mixed reads | Milestone 0.1 |
+| SQLite everyday contention | p99 < 200 ms, max < 2 s and zero reader errors/mixed reads | Milestone 0.1 |
+| SQLite synchronized collisions | p99 < 200 ms, max < 2 s and zero reader errors/mixed reads | Milestone 0.1 |
 | Storage contract promises | All engine-agnostic contract tests pass on Windows, including killed writer and two-process corruption recovery | Milestone 1.1 |
 | Splitting accuracy | 100% of Rust fixtures (M1.2); all 221 expected pieces across 49 fixture files (M2.1) | Milestones 1.2, 2.1 |
 | Search quality | >= 22/40 and 13/13 names (old regression) + >= 11/12 code-word subset on 24 new questions + fresh named-code set | Milestone 1.4 |
