@@ -26,7 +26,7 @@ fn percentile(sorted: &[u64], p: usize) -> u64 {
     sorted[(sorted.len() * p).div_ceil(100) - 1]
 }
 fn delay() -> u64 {
-    rand::random_range(200..=300)
+    rand::random_range(10..=20)
 }
 
 type Source = (String, Vec<(String, String)>);
@@ -140,12 +140,12 @@ fn held() -> Result<()> {
     assert_eq!(times.len(), 50);
     for [late, lock, queue, write, commit, total, attempts] in &times {
         assert!(*attempts > 0);
-        assert!(*lock >= 200_000_000);
+        assert!(*lock >= 10_000_000);
         assert_eq!(late + lock + queue + write + commit, *total);
         assert!(*write > 0 && *commit > 0);
     }
     assert!(times[49][2] >= times[0][3] + times[0][4]);
-    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert!(start.elapsed() >= Duration::from_millis(80));
     release.join().unwrap();
     Ok(())
 }
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn bounds() {
         for _ in 0..1000 {
-            assert!((200..=300).contains(&delay()));
+            assert!((10..=20).contains(&delay()));
         }
     }
 }

@@ -95,4 +95,33 @@ Four writers retried 123 times and missed both limits. One writer never retried 
 
 ## Revised gate runs
 
-The limits changed after the original gate failed. The baseline bulk run passed the revised max <5 s gate with 2,526.100 ms maximum, 1,800 saves, 1,350 saves retried, 2,700 reader queries, zero reader errors and zero mixed reads. See [per-save CSV](evidence/revised-gates/bulk.csv), [console output](evidence/revised-gates/bulk.txt) and [handoff and commands](evidence/revised-gates/handoff.md). Everyday and collisions were interrupted for handoff and have no result.
+The limits changed after the original gate failed. The baseline used the 200–300 ms retry in commit `9674a8c`. The repeat changed only the retry to 10–20 ms and the corresponding test assertions. The commands were run one workload at a time from this directory on Windows on D with the 4,343-piece corpus:
+
+```powershell
+$env:CARGO_NET_OFFLINE='true'
+cargo build --release
+target/release/sqlite-contention.exe --workload bulk --work-dir target --corpus target/rg.jsonl
+target/release/sqlite-contention.exe --workload everyday --work-dir target --corpus target/rg.jsonl
+target/release/sqlite-contention.exe --workload collisions --work-dir target --corpus target/rg.jsonl
+```
+
+**Tested. All three workloads completed. Everyday passed both limits; collisions failed p99 in both retry configurations.** Bulk and collisions use the revised max <5 s and p99 <200 ms / max <2 s gates respectively. Reader errors and mixed reads were zero everywhere. Each result has its console log, its per-save CSV, and `saves_retried` counts saves with at least one lock retry:
+
+| Retry | Workload | Saves | Saves retried | Lock retries | p99 ms | Max ms | Result |
+|---|---|---:|---:|---:|---:|---:|---|
+| 200–300 ms | bulk | 1,800 | 1,350 | 108 | 2,343.147 | 2,526.100 | Pass |
+| 200–300 ms | everyday | 954 | 4 | 4 | 125.339 | 270.090 | Pass |
+| 200–300 ms | collisions | 480 | 360 | 405 | 577.666 | 783.803 | Fail p99 |
+| 10–20 ms | bulk | 1,800 | 1,350 | 1,503 | 1,986.416 | 2,011.982 | Pass |
+| 10–20 ms | everyday | 954 | 4 | 6 | 111.319 | 239.798 | Pass |
+| 10–20 ms | collisions | 480 | 360 | 1,025 | 498.358 | 870.985 | Fail p99 |
+
+In the 200–300 ms collision run all 360 retried saves took at least 200 ms, while p99 allows 4 saves above the limit. In the 10–20 ms collision run 17 retried saves and 1 save that did not retry took at least 200 ms.
+
+Baseline evidence: [bulk log](evidence/revised-gates/bulk.txt), [bulk CSV](evidence/revised-gates/bulk.csv), [everyday log](evidence/revised-gates/everyday.txt), [everyday CSV](evidence/revised-gates/everyday.csv), [collisions log](evidence/revised-gates/collisions.txt), [collisions CSV](evidence/revised-gates/collisions.csv).
+
+Repeat evidence: [bulk log](evidence/revised-gates/retry-10ms/bulk.txt), [bulk CSV](evidence/revised-gates/retry-10ms/bulk.csv), [everyday log](evidence/revised-gates/retry-10ms/everyday.txt), [everyday CSV](evidence/revised-gates/retry-10ms/everyday.csv), [collisions log](evidence/revised-gates/retry-10ms/collisions.txt), [collisions CSV](evidence/revised-gates/retry-10ms/collisions.csv). [check.py](evidence/revised-gates/check.py) reproduced every save count, retry count, percentile and gate verdict from the logs and CSVs.
+
+**Stopped at step d.** Changing the retry from 200–300 ms to 10–20 ms did not fix collisions: 75% of its saves still retried, and the repeated retries accumulated to p99 498.358 ms against the 200 ms limit. No further tuning was done and the limits were unchanged. The design and issue 1 keep the 200 ms + 0–100 ms retry because step c applies only if all three pass. Milestone 1.1 stays blocked.
+
+**Unproven.** These runs did not sample background CPU load, did not isolate SQLite's cost from lock scheduling, and cover only this PC and these seeded arrival patterns. The 10–20 ms configuration failed collisions on one run; no second sample was taken.

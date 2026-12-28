@@ -20,3 +20,7 @@ target/release/sqlite-contention.exe --workload collisions --work-dir target --c
 ```
 
 For a full retry-only repeat, run `target/release/sqlite-contention.exe --workload bulk --work-dir target --corpus target/rg.jsonl` first, then the everyday and collisions commands above. Keep each retry configuration's evidence separate. Set the retry tests' expected range and minimum to match the selected retry when making the authorized change.
+
+## Completion
+
+Baseline (200–300 ms) everyday passed with p99 125.339 ms and max 270.090 ms; collisions failed with p99 577.666 ms and max 783.803 ms, with 360 of 480 saves retried. The repeated 10–20 ms configuration passed bulk (max 2,011.982 ms) and everyday (p99 111.319 ms, max 239.798 ms) but collisions still failed p99 at 498.358 ms with 360 retried saves. Step b did not fix collisions, so the work stopped at step d. Step c was not applied. Baseline evidence is in this directory; repeat evidence is in `retry-10ms/`.

@@ -1,0 +1,11 @@
+SQLite 3.55.0 WAL files=209 pieces=4343
+workload=everyday writers=4 raw=target\run-1798488947340591800\saves.csv
+saves_retried=4
+saves=954 queries=72000 reader_errors=0 mixed_reads=0 retries=6
+late_ns p50=346100 p95=611900 p99=811700 max=1265300
+lock_ns p50=16400 p95=23900 p99=64000 max=30090500
+queue_ns p50=3400 p95=5000 p99=6900 max=16900
+write_ns p50=1467600 p95=17456500 p99=45547300 max=150154300
+commit_ns p50=980400 p95=40000500 p99=73061300 max=232230700
+total_ns p50=3011800 p95=50545400 p99=111319200 max=239798000
+exit=0
