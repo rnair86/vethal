@@ -1,0 +1,6 @@
+# Personal working mode, not shared
+AGENTS.local.md
+private/
+
+# Local worktrees
+.worktrees/
