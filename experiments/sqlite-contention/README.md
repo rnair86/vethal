@@ -125,3 +125,33 @@ Repeat evidence: [bulk log](evidence/revised-gates/retry-10ms/bulk.txt), [bulk C
 **Stopped at step d.** Changing the retry from 200–300 ms to 10–20 ms did not fix collisions: 75% of its saves still retried, and the repeated retries accumulated to p99 498.358 ms against the 200 ms limit. No further tuning was done and the limits were unchanged. The design and issue 1 keep the 200 ms + 0–100 ms retry because step c applies only if all three pass. Milestone 1.1 stays blocked.
 
 **Unproven.** These runs did not sample background CPU load, did not isolate SQLite's cost from lock scheduling, and cover only this PC and these seeded arrival patterns. The 10–20 ms configuration failed collisions on one run; no second sample was taken.
+
+## Passive-checkpoint collision experiment
+
+Rohit approved one follow-up experiment on collisions only. A new `--passive-checkpoint` option keeps the 10–20 ms retry, makes each writer set `PRAGMA wal_autocheckpoint=0`, and makes the parent open its own connection to run `PRAGMA wal_checkpoint(PASSIVE)` every 700 ms during the test without taking `sync.lock`. Each call is logged in `checkpoints.csv` with its call number, start time in ms from the test epoch, duration, and `busy`, `log` and `checkpointed` results; the file also records the running largest log in bytes, and the console prints the largest log in frames and bytes. Limits, schema, sync lock, corpus and earlier results were not changed.
+
+```powershell
+$env:CARGO_NET_OFFLINE='true'
+cargo build --release
+target/release/sqlite-contention.exe --workload collisions --passive-checkpoint --work-dir target --corpus target/rg.jsonl
+```
+
+**Tested. Run 1 failed both limits; run 2 passed. Because either run failed, the experiment stopped here.** Bulk and everyday were not rerun with this option. Issue 4 and milestone 1.1 stay on hold.
+
+| Run | Saves | Saves retried | Lock retries | Reader errors | Mixed reads | p99 ms | Max ms | Commits >20 ms | Max commit ms | Largest log | Busy checkpoints | Max checkpoint ms | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|
+| 1 | 480 | 358 | 2,148 | 0 | 0 | 2,752.537 | 5,586.333 | 16 | 494.206 | 1,192 frames / 4,882,432 bytes | 0 | 1,654.733 | Fail p99 and max |
+| 2 | 480 | 359 | 763 | 0 | 0 | 179.002 | 220.429 | 10 | 101.421 | 781 frames / 3,198,976 bytes | 0 | 1,565.096 | Pass |
+
+Both runs completed 480 saves and 36,000 reader queries with 858 checkpoint calls from 0 to 599,900 ms. Every checkpoint returned `busy=0`. Full metrics, every slow save and every slow commit are in [analysis.md](evidence/revised-gates/passive-checkpoint/analysis.md).
+
+Evidence: run 1 [console](evidence/revised-gates/passive-checkpoint/run1/console.txt), [saves CSV](evidence/revised-gates/passive-checkpoint/run1/saves.csv), [checkpoints CSV](evidence/revised-gates/passive-checkpoint/run1/checkpoints.csv), [CPU/disk CSV](evidence/revised-gates/passive-checkpoint/run1/cpu-disk.csv); run 2 [console](evidence/revised-gates/passive-checkpoint/run2/console.txt), [saves CSV](evidence/revised-gates/passive-checkpoint/run2/saves.csv), [checkpoints CSV](evidence/revised-gates/passive-checkpoint/run2/checkpoints.csv), [CPU/disk CSV](evidence/revised-gates/passive-checkpoint/run2/cpu-disk.csv). CPU and disk on the D physical disk were sampled once per second with `typeperf`: 591 samples over 601.3 s in run 1 (mean gap 1.019 s, max 1.583 s) and 606 samples over 615.7 s in run 2 (mean gap 1.018 s, max 1.440 s). Run 1 averaged 34.9% CPU and 157.7% disk time (p95 1,017.1%, max 3,174.0%); run 2 averaged 34.7% CPU and 67.7% disk time (p95 234.2%, max 2,591.8%).
+
+### What the slow collisions matched
+
+"Large" means top-decile file by pieces or bytes (at least 51 pieces or 50,922 bytes; corpus median 3 pieces / 3,405 bytes, p90 51 pieces / 50,922 bytes). A checkpoint match means a checkpoint call lasting at least 1 ms overlapped the save's write or commit phase.
+
+- **Run 1:** 22 saves over 200 ms across 6 of 120 collision rounds. Slow commits remain (16 commits over 20 ms, max 494.206 ms). Three slow saves overlapped a checkpoint call and all three were also large files: `crates/ignore/src/walk.rs` (211 pieces) overlapped a 1,654.733 ms checkpoint during its 4,570.2 ms write; `crates/globset/src/lib.rs` (127 pieces) overlapped a 131.0 ms checkpoint; `crates/searcher/src/searcher/mod.rs` (72 pieces) overlapped a 94.1 ms checkpoint across write and commit. Three more slow holders were large files with no checkpoint overlap (`raw.csv` 85,302 bytes, `defs.rs` twice at 1,129 pieces), and one large waiter was behind them (`matcher/lib.rs`). The other 15 slow saves were neither large nor overlapping a checkpoint: most were lock waiters behind a slow holder or woke late (late 184.3–586.4 ms), while three small or medium holders (`tests/json.rs` 20 pieces, `ignore/src/lib.rs` 43 pieces, `regex/src/error.rs` 10 pieces) had slow writes or commits with no checkpoint overlap.
+- **Run 2:** one save over 200 ms: `crates/core/flags/defs.rs` (1,129 pieces, 286,017 bytes, large), 220.429 ms total (write 139.3 ms, commit 30.3 ms), with no checkpoint overlap. Slow commits still remain (10 over 20 ms, max 101.421 ms); none overlapped a checkpoint call, 5 were large files and 5 were not large.
+
+**Unproven.** The checkpoint calls do not explain most slow commits or slow saves. Run 1's much heavier disk load (p95 disk time 1,017% versus 234%) and multi-second checkpoint/write stalls point to storage or system interference, but the cause is not isolated. Each configuration ran once; background CPU load from other processes was not measured separately from the logged system CPU total.

@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     env,
     fs::{self, File},
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread::sleep,
@@ -252,6 +253,12 @@ fn worker(
     let (mut errors, mut mixed, mut retries, mut queries) = (0u64, 0u64, 0u64, 0u64);
     if role == "writer" {
         let mut db = writer_db(dir, &env::var("VETHAL_BENCH_RUN")?)?;
+        if env::var("VETHAL_BENCH_CHECKPOINT")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
+            db.execute_batch("PRAGMA wal_autocheckpoint=0;")?;
+        }
         let lock = File::options().write(true).open(dir.join("sync.lock"))?;
         for (round, (ms, file)) in workload.schedule(slot, files.len()).into_iter().enumerate() {
             wait(start, ms);
@@ -300,6 +307,51 @@ fn writer_count(args: &[String]) -> Result<(usize, &[String])> {
     }
     Ok((4, args))
 }
+fn checkpoint_option(args: &[String]) -> (bool, &[String]) {
+    match args.split_first() {
+        Some((flag, rest)) if flag == "--passive-checkpoint" => (true, rest),
+        _ => (false, args),
+    }
+}
+const CHECKPOINT_INTERVAL_MS: u64 = 700;
+fn checkpoint_loop(dir: &Path, start: Instant, duration_ms: u64) -> Result<(u64, u64, u64)> {
+    let db = Connection::open_with_flags(
+        dir.join("index.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    db.execute_batch("PRAGMA busy_timeout=0;")?;
+    let page_size: u64 = db.query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0))? as u64;
+    let mut csv = BufWriter::new(File::create(dir.join("checkpoints.csv"))?);
+    writeln!(
+        csv,
+        "call,start_ms,duration_ns,busy,log,checkpointed,log_bytes,largest_log_bytes"
+    )?;
+    let mut calls = 0u64;
+    let mut largest_pages = 0u64;
+    let mut due = 0u64;
+    while due < duration_ms {
+        wait(start, due);
+        let call_start = Instant::now();
+        let start_ms = call_start.saturating_duration_since(start).as_millis() as u64;
+        let (busy, log, checkpointed): (i64, i64, i64) =
+            db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+        let duration_ns = call_start.elapsed().as_nanos() as u64;
+        let pages = log.max(0) as u64;
+        largest_pages = largest_pages.max(pages);
+        writeln!(
+            csv,
+            "{calls},{start_ms},{duration_ns},{busy},{log},{checkpointed},{},{}",
+            pages * page_size,
+            largest_pages * page_size
+        )?;
+        calls += 1;
+        due += CHECKPOINT_INTERVAL_MS;
+    }
+    csv.flush()?;
+    Ok((calls, largest_pages, largest_pages * page_size))
+}
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     if let [role, dir, input, slot, epoch, workload] = args.as_slice()
@@ -323,6 +375,7 @@ fn main() -> Result<()> {
     };
     let workload = Workload::parse(name)?;
     let (writers, args) = writer_count(args)?;
+    let (passive_checkpoint, args) = checkpoint_option(args);
     if workload != Workload::Legacy && writers != 4 {
         return Err("revised workloads require four writers".into());
     }
@@ -358,27 +411,48 @@ fn main() -> Result<()> {
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_millis()
         + 3000;
+    let start = Instant::now()
+        + (SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(epoch)?))
+            .duration_since(SystemTime::now())?;
     let mut children = vec![];
     for (role, n) in [("writer", writers), ("reader", 6)] {
         for slot in 0..n {
-            launch(
-                &mut children,
-                Command::new(env::current_exe()?)
-                    .env("VETHAL_BENCH_RUN", &run)
-                    .arg(role)
-                    .arg(&dir)
-                    .arg(&input)
-                    .arg(slot.to_string())
-                    .arg(epoch.to_string())
-                    .arg(name)
-                    .stdout(Stdio::piped()),
-            )?;
+            let mut command = Command::new(env::current_exe()?);
+            command
+                .env("VETHAL_BENCH_RUN", &run)
+                .arg(role)
+                .arg(&dir)
+                .arg(&input)
+                .arg(slot.to_string())
+                .arg(epoch.to_string())
+                .arg(name)
+                .stdout(Stdio::piped());
+            if passive_checkpoint {
+                command.env("VETHAL_BENCH_CHECKPOINT", "1");
+            }
+            launch(&mut children, &mut command)?;
         }
     }
+    let checkpoints = if passive_checkpoint {
+        let dir = dir.clone();
+        let duration_ms = workload.duration_ms();
+        Some(std::thread::spawn(move || {
+            checkpoint_loop(&dir, start, duration_ms).map_err(|e| e.to_string())
+        }))
+    } else {
+        None
+    };
     let results: Vec<_> = children
         .into_iter()
         .map(|child| child.wait_with_output())
         .collect();
+    if let Some(handle) = checkpoints {
+        let (calls, max_pages, max_bytes) =
+            handle.join().map_err(|_| "checkpoint thread panicked")??;
+        println!(
+            "passive_checkpoints={calls} max_log_frames={max_pages} max_log_bytes={max_bytes}"
+        );
+    }
     db.execute("DELETE FROM index_meta WHERE key='benchmark'", [])?;
     let path = dir.join("saves.csv");
     println!("workload={name} writers={writers} raw={}", path.display());
@@ -489,6 +563,39 @@ mod tests {
             assert!((10..=20).contains(&delay()));
         }
     }
+    #[test]
+    fn checkpoint_flag() {
+        let on = vec!["--passive-checkpoint".to_string(), "--work-dir".to_string()];
+        let (enabled, rest) = checkpoint_option(&on);
+        assert!(enabled);
+        assert_eq!(rest, ["--work-dir"]);
+        let off = vec!["--work-dir".to_string()];
+        assert!(!checkpoint_option(&off).0);
+        assert_eq!(checkpoint_option(&off).1, ["--work-dir"]);
+    }
+}
+#[test]
+fn passive_checkpoint_log() -> Result<()> {
+    fs::create_dir_all("target")?;
+    let dir = Path::new("target").join(format!("checkpoint-{}", rand::random::<u64>()));
+    fs::create_dir(&dir)?;
+    File::create_new(dir.join("index.db"))?;
+    let db = connect(&dir)?;
+    db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
+    db.execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES(1);")?;
+    let (calls, max_pages, max_bytes) = checkpoint_loop(&dir, Instant::now(), 1)?;
+    drop(db);
+    assert_eq!(calls, 1);
+    assert!(max_pages > 0);
+    assert!(max_bytes > 0);
+    let text = fs::read_to_string(dir.join("checkpoints.csv"))?;
+    assert_eq!(
+        text.lines().next(),
+        Some("call,start_ms,duration_ns,busy,log,checkpointed,log_bytes,largest_log_bytes")
+    );
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.lines().last().unwrap().split(',').count() == 8);
+    Ok(())
 }
 #[test]
 fn replacement() -> Result<()> {

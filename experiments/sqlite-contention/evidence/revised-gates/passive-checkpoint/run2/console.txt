@@ -1,0 +1,12 @@
+SQLite 3.55.0 WAL files=209 pieces=4343
+passive_checkpoints=858 max_log_frames=781 max_log_bytes=3198976
+workload=collisions writers=4 raw=target\run-1798492078498408400\saves.csv
+saves_retried=359
+saves=480 queries=36000 reader_errors=0 mixed_reads=0 retries=763
+late_ns p50=420400 p95=1206300 p99=4216700 max=8772100
+lock_ns p50=16720600 p95=74808000 p99=167102300 max=188465000
+queue_ns p50=3200 p95=6100 p99=9200 max=9700
+write_ns p50=1808100 p95=26510300 p99=62033000 max=139288600
+commit_ns p50=1349800 p95=13122000 p99=33699100 max=101421500
+total_ns p50=23419400 p95=99759400 p99=179001600 max=220429000
+exit=0
