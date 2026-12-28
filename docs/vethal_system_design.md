@@ -109,7 +109,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 - **R16 [Decided, Unproven]:** Support optional `pathPrefix`, `language`, and `kind` **Scope** filters inside every **Match Tier** of `symbol_search`, returning an error listing allowed values on invalid inputs.
 
 ### 3.4 MCP Server, CLI, and Multi-Project Support
-- **R17 [Decided]:** Expose `symbol_search`, `file_outline` (including skip reasons for excluded files), and `sync_index` over MCP `stdio` using `rmcp`, keeping `stdout` strictly protocol-only and setting MCP safety hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`).
+- **R17 [Decided]:** In `vethal-mcp`, expose `symbol_search`, `file_outline` (including skip reasons for excluded files), and `sync_index` over MCP `stdio` using `rmcp`, keeping `stdout` strictly protocol-only and setting MCP safety hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`).
 - **R18 [Decided]:** Answer MCP `initialize` and `tools/list` immediately (target < 50 ms, unproven) while running initial indexing in the background and marking interim responses `partial_index: true`.
 - **R19 [Decided]:** Provide CLI commands `vethal serve`, `vethal sync [--force]`, `vethal doctor`, and `vethal clean [--yes]`, all accepting `--data-dir`.
 - **R20 [Proposed, Unproven]:** Support multi-project search via `vethal add <folder>` and MCP tool `list_projects`; reject unregistered `projectPath` values with an error naming `vethal add`; label every reply with project identity and main-copy branch; check non-current projects on demand.
@@ -119,7 +119,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 - **R22 [Decided, Unproven]:** Guard every **Sync Pass** with an OS file lock (never acquired by readers); `sync_index` waits up to 5 s then returns `in_progress`; a watcher encountering a held lock retains pending changes and retries after 200 ms + random 0 to 100 ms jitter.
 - **R23 [Decided, Unproven]:** When a returned file in the **Main Copy** changed on disk since indexing, return `stale: true` with location metadata, omit outdated code, and queue a background refresh; drop deleted files from results.
 - **R24 [Decided, Unproven]:** When a returned file differs in the caller's **Worktree**, return main-copy code and line numbers with `worktree_modified: true` (using content comparison such as `size` + `sha256` or `git diff --name-only`, never `mtime`).
-- **R25 [Decided]:** Run a filesystem watcher (`notify`) by default during `vethal serve` (disable with `--no-watch`), indexing incrementally using `size` + `mtime_ns` fast checks confirmed by SHA-256 (`--force` always checks SHA-256).
+- **R25 [Decided]:** Run a filesystem watcher (`vethal-watcher`, using `notify`) by default during `vethal serve` (disable with `--no-watch`), indexing incrementally using `size` + `mtime_ns` fast checks confirmed by SHA-256 (`--force` always checks SHA-256).
 
 ### 3.6 Validation and Post-v1 Extensibility
 - **R26 [Decided]:** Validate contention (Phase 0), search quality (old 40-question regression + 24 new questions + fresh named-code set), real-project speed (`rust-analyzer`), and real-agent token/accuracy impact (Milestones 1.6 and 2.3).
@@ -128,13 +128,18 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 
 ## 4. System Architecture
 
-Vethal uses a strict clean architecture where all dependencies point inward toward `vethal-core`. Only the top-level `vethal` binary wires concrete adapters together.
+Vethal uses a strict clean architecture where all dependencies point inward toward `vethal-core`. The workspace has five crates (**Decided**), built into one program with no background service. The other crates depend on `vethal-core`, `vethal-core` depends on none of them, and only `vethal` knows about all of them. Anything `vethal-mcp` needs from the program, such as starting a sync, goes through an interface in `vethal-core` that `vethal` provides (**Proposed**).
 
 ```mermaid
 flowchart TD
-    Agent["AI Coding Agent (MCP Client)"] -->|MCP over stdio| Bin["vethal (Binary: CLI, MCP Server, Watcher, Wiring)"]
+    Agent["AI Coding Agent (MCP Client)"] -->|MCP over stdio| Bin["vethal (Binary: CLI and Wiring)"]
+    Bin --> Mcp["vethal-mcp (MCP Server)"]
+    Bin --> Watch["vethal-watcher (File Changes)"]
+    Bin --> SQLite["vethal-sqlite (v1 IndexStore Adapter)"]
     Bin --> Core["vethal-core (Domain Rules, Splitting, Ranking, Budget, Sync)"]
-    SQLite["vethal-sqlite (v1 IndexStore Adapter)"] -->|implements IndexStore| Core
+    Mcp --> Core
+    Watch --> Core
+    SQLite -->|implements IndexStore| Core
     LocalModel["vethal-local (Phase 3 Embedder Adapter)"] -.->|implements Embedder| Core
 ```
 
@@ -144,7 +149,9 @@ flowchart TD
 |---|---|---|
 | `vethal-core` | Domain types (`FileRecord`, `Piece`, `PieceInfo`, `Scope`, `NameSearchResult`), splitting, tokenization, ranking logic, token budget packing, sync orchestration, `IndexStore` trait, future `Embedder` trait | SQLite, `rusqlite`, MCP/`rmcp`, ONNX, Ollama, `notify` |
 | `vethal-sqlite` | `IndexStore` implementation, SQLite DDL, FTS5/trigram queries, writer/reader connection management, versioned rebuild recovery | MCP/`rmcp`, model libraries |
-| `vethal` | CLI (`clap`), MCP `stdio` server (`rmcp`), project/worktree resolution, CWD relocation, OS sync lock, filesystem watcher (`notify`), adapter wiring | Direct SQL queries (must go through `IndexStore`) |
+| `vethal-watcher` | Filesystem watching (`notify`), debounce, passing changed paths on | SQLite, MCP/`rmcp`, model libraries |
+| `vethal-mcp` | MCP `stdio` server (`rmcp`), tool definitions and replies | SQLite, `notify`, model libraries |
+| `vethal` | CLI (`clap`), project/worktree resolution, file walking, CWD relocation, OS sync lock, adapter wiring | Direct SQL queries (must go through `IndexStore`) |
 | `vethal-local` *(Phase 3)* | `Embedder` implementation using local ONNX Runtime (`fastembed` / DirectML), model download verification, vector file management | MCP/`rmcp`, SQLite |
 
 ### 4.2 Core Storage Interface (`IndexStore`) (Proposed, Unproven)
@@ -496,7 +503,7 @@ Phase 1 delivers a complete, usable Rust-only Vethal MCP server to test real-age
 - **Depends On:** Milestone 0.1
 - **Pre-Milestone Decisions to Finalize:** Exact file layout, named shared-store test list, Project Key hash format and lock file path, cross-process versioned-file discovery mechanism (pointer file vs newest valid file), open-handle check for `clean`, and WAL growth test design.
 - **Deliverables:**
-  - Cargo workspace (`vethal-core`, `vethal-sqlite`, `vethal`).
+  - Cargo workspace (`vethal-core`, `vethal-sqlite`, `vethal`; `vethal-mcp` is added in Milestone 1.5 and `vethal-watcher` in Milestone 2.2).
   - Core domain types (`FileRecord`, `Piece`, `PieceInfo`, `Scope`, `MatchTier`, `NameSearchResult`, `StoreError`) and `IndexStore` trait.
   - `vethal-sqlite` schema, dedicated writer + short-lived reader pool, periodic `PRAGMA wal_checkpoint(PASSIVE)`, explicit FTS5 delete, FTS5 term escaping, and versioned corruption recovery (`index-v<N>-<seq>.db`).
   - Data directory resolver (`--data-dir`, `VETHAL_DATA_DIR`, local-drive check, Windows path canonicalization).
@@ -551,7 +558,7 @@ Phase 1 delivers a complete, usable Rust-only Vethal MCP server to test real-age
 - **Depends On:** Milestone 1.4
 - **Pre-Milestone Decisions to Finalize:** Exact JSON response schema for `symbol_search`, `file_outline`, and `sync_index`.
 - **Deliverables:**
-  - `vethal serve` MCP server (`rmcp` over `stdio`) exposing `symbol_search`, `file_outline`, and `sync_index` with MCP safety annotations and `stdout` isolation.
+  - `vethal-mcp` crate run by `vethal serve` (`rmcp` over `stdio`) exposing `symbol_search`, `file_outline`, and `sync_index` with MCP safety annotations and `stdout` isolation.
   - Immediate `initialize` and `tools/list` response (< 50 ms target) with background initial sync and `partial_index: true` flag.
   - Startup CWD relocation to the data directory.
   - Minimal `stale: true` (omit outdated code + queue background refresh) and `worktree_modified: true` (return main-copy code with warning) checks.
@@ -592,7 +599,7 @@ Phase 2 completes language coverage, real-time watching, filters, maintenance co
 - **Depends On:** Milestone 1.6 (parallel-safe with Milestone 2.1)
 - **Pre-Milestone Decisions to Finalize:** Exact `worktree_modified` check implementation (`size` + `sha256` vs `git diff --name-only`) and latency verification against the 5 ms goal; allowed `chunk_kind` enum list; full watcher/doctor/clean test matrix.
 - **Deliverables:**
-  - `notify` watcher with debounce and busy-lock retry (200 ms + 0..100 ms jitter); `--no-watch` flag.
+  - `vethal-watcher` crate: `notify` watcher with debounce and busy-lock retry (200 ms + 0..100 ms jitter); `--no-watch` flag.
   - Full `stale` background refresh queue and `worktree_modified` detection (including tracking caller worktree root per `projectPath`).
   - Optional `language` and `kind` filters in `Scope` with clear error listing allowed values.
   - `vethal add <folder>`, `list_projects` MCP tool, project authorization enforcement, and on-demand sync for non-current projects.
@@ -683,3 +690,4 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 ## 13. Change Log
 
 - **2026-12-27:** Created initial public-facing system design document, domain glossary (`GLOSSARY.md`), and six core ADRs (`docs/adr/0001` through `0006`) distilled from stress-test and design-review decisions, structured into Phases 0 through 3 for downstream ticket slicing.
+- **2026-12-28:** Split the workspace into five crates: added `vethal-watcher` and `vethal-mcp`.
