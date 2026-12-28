@@ -1,0 +1,329 @@
+use rusqlite::{Connection, params};
+use std::{
+    collections::BTreeMap,
+    env,
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime},
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn paths(args: &[String]) -> Result<(PathBuf, PathBuf)> {
+    let [flag, dir, input, file] = args else {
+        return Err("expected --work-dir DIR --corpus JSONL".into());
+    };
+    if flag != "--work-dir" || !Path::new(dir).is_dir() {
+        return Err("expected existing --work-dir directory".into());
+    }
+    if input != "--corpus" || !Path::new(file).is_file() {
+        return Err("expected existing --corpus file".into());
+    }
+    Ok((dir.into(), file.into()))
+}
+fn percentile(sorted: &[u64], p: usize) -> u64 {
+    sorted[(sorted.len() * p).div_ceil(100) - 1]
+}
+fn delay() -> u64 {
+    rand::random_range(200..=300)
+}
+
+type Source = (String, Vec<(String, String)>);
+fn corpus(path: &Path) -> Result<Vec<Source>> {
+    let mut files = BTreeMap::new();
+    for line in fs::read_to_string(path)?.lines() {
+        let [name, symbol, code]: [String; 3] = serde_json::from_str(line)?;
+        files
+            .entry(name)
+            .or_insert_with(Vec::new)
+            .push((symbol.trim().to_owned(), code));
+    }
+    if files.len() < 50 {
+        return Err("need at least 50 files".into());
+    }
+    Ok(files.into_iter().collect())
+}
+fn connect(dir: &Path) -> Result<Connection> {
+    let db = Connection::open(dir.join("index.db"))?;
+    db.execute_batch(
+        "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+    )?;
+    Ok(db)
+}
+fn save(db: &mut Connection, id: usize, (path, pieces): &Source, generation: usize) -> Result<()> {
+    let tx = db.transaction()?;
+    for table in ["chunks_fts", "names_fts"] {
+        tx.execute(
+            &format!(
+                "DELETE FROM {table} WHERE rowid IN (SELECT chunk_id FROM chunks WHERE file_id=?)"
+            ),
+            [id as i64],
+        )?;
+    }
+    tx.execute("DELETE FROM files WHERE file_id=?", [id as i64])?;
+    tx.execute(
+        "INSERT INTO files(file_id,rel_path,sha256,size,mtime_ns,indexed_at) VALUES(?,?,'',0,0,?)",
+        params![id as i64, path, generation as i64],
+    )?;
+    for (sym, code) in pieces {
+        tx.execute("INSERT INTO chunks(file_id,symbol_name,symbol_tail,chunk_kind,start_line,end_line,token_count) VALUES(?,?,?,'piece',1,1,0)",params![id as i64,sym,sym.rsplit("::").next()])?;
+        let key = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO chunk_bodies VALUES(?,?)",
+            params![key, format!("{generation}:{code}")],
+        )?;
+        tx.execute(
+            "INSERT INTO chunks_fts(rowid,rel_path,symbol_name,tokenized_code) VALUES(?,?,?,?)",
+            params![key, path, sym, format!("benchfile{id} {code}")],
+        )?;
+        tx.execute(
+            "INSERT INTO names_fts(rowid,symbol_name) VALUES(?,?)",
+            params![key, sym],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+fn consistent(db: &Connection, id: usize, count: usize) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT count(*)=?1 AND min(substr(code,1,length(indexed_at)+1)=indexed_at||':')
+FROM chunks_fts JOIN chunks c ON c.chunk_id=chunks_fts.rowid
+JOIN chunk_bodies USING(chunk_id) JOIN files f USING(file_id)
+WHERE chunks_fts MATCH ?2 AND c.file_id=?3",
+        params![
+            count as i64,
+            format!("tokenized_code:benchfile{id}"),
+            id as i64
+        ],
+        |r| r.get(0),
+    )?)
+}
+
+#[test]
+fn thresholds() {
+    assert!(passes(199999, 1999999, 0, 0));
+    assert!(!passes(200000, 500000, 0, 0));
+    assert!(!passes(100000, 2000000, 0, 0));
+    assert!(!passes(1, 2, 1, 0));
+    assert!(!passes(1, 2, 0, 1));
+}
+#[test]
+fn held() -> Result<()> {
+    let path = "target/held.lock";
+    let guard = File::create(path)?;
+    guard.lock()?;
+    let second = File::options().write(true).open(path)?;
+    let start = Instant::now();
+    let release = std::thread::spawn(move || {
+        sleep(Duration::from_millis(80));
+        drop(guard)
+    });
+    assert!(acquire(&second)? > 0);
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    release.join().unwrap();
+    Ok(())
+}
+fn passes(p99: u64, max: u64, errors: u64, mixed: u64) -> bool {
+    p99 < 200000 && max < 2000000 && errors == 0 && mixed == 0
+}
+fn acquire(file: &File) -> Result<u64> {
+    let mut retries = 0;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(retries),
+            Err(fs::TryLockError::WouldBlock) => {
+                sleep(Duration::from_millis(delay()));
+                retries += 1;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+fn wait(start: Instant, ms: u64) {
+    sleep((start + Duration::from_millis(ms)).saturating_duration_since(Instant::now()));
+}
+fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> Result<()> {
+    let remaining =
+        (SystemTime::UNIX_EPOCH + Duration::from_millis(epoch)).duration_since(SystemTime::now())?;
+    let start = Instant::now() + remaining;
+    let mut times = vec![];
+    let (mut errors, mut mixed, mut retries, mut queries) = (0u64, 0u64, 0u64, 0u64);
+    if role == "writer" {
+        let mut db = connect(dir)?;
+        let lock = File::options().write(true).open(dir.join("sync.lock"))?;
+        for round in 0..9 {
+            let ms = round as u64 * 5000;
+            wait(start, ms);
+            retries += acquire(&lock)?;
+            for i in 0..50 {
+                let index = (round * 200 + slot * 50 + i) % files.len();
+                save(&mut db, index + 1, &files[index], 1 + round * 4 + slot)?;
+                times.push((start + Duration::from_millis(ms)).elapsed().as_micros() as u64);
+            }
+            lock.unlock()?;
+        }
+    } else {
+        for i in 0..450 {
+            wait(start, i as u64 * 100);
+            queries += 1;
+            let index = (i * 6 + slot) % files.len();
+            match connect(dir).and_then(|db| consistent(&db, index + 1, files[index].1.len())) {
+                Ok(true) => (),
+                Ok(false) => mixed += 1,
+                Err(e) => {
+                    eprintln!("reader {slot} query {i}: {e}");
+                    errors += 1;
+                }
+            }
+        }
+        wait(start, 45000);
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&(times, errors, mixed, retries, queries))?
+    );
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if let [role, dir, input, slot, epoch] = args.as_slice()
+        && matches!(role.as_str(), "writer" | "reader")
+    {
+        return worker(
+            role,
+            Path::new(dir),
+            &corpus(Path::new(input))?,
+            slot.parse()?,
+            epoch.parse()?,
+        );
+    }
+    let (root, input) = paths(&args)?;
+    let files = corpus(&input)?;
+    let dir = root.join(format!(
+        "run-{}",
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&dir)?;
+    File::create_new(dir.join("sync.lock"))?;
+    let mut db = connect(&dir)?;
+    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+    if mode != "wal" {
+        return Err("WAL unavailable".into());
+    }
+    db.execute_batch(include_str!("../schema.sql"))?;
+    for (i, file) in files.iter().enumerate() {
+        save(&mut db, i + 1, file, 0)?;
+    }
+    println!(
+        "SQLite {} WAL files={} pieces={}",
+        rusqlite::version(),
+        files.len(),
+        files.iter().map(|f| f.1.len()).sum::<usize>()
+    );
+    let epoch = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_millis()
+        + 3000;
+    let mut children = vec![];
+    for (role, n) in [("writer", 4), ("reader", 6)] {
+        for slot in 0..n {
+            children.push(
+                Command::new(env::current_exe()?)
+                    .arg(role)
+                    .arg(&dir)
+                    .arg(&input)
+                    .arg(slot.to_string())
+                    .arg(epoch.to_string())
+                    .stdout(Stdio::piped())
+                    .spawn()?,
+            );
+        }
+    }
+    let mut all = Vec::new();
+    let (mut errors, mut mixed, mut retries, mut queries) = (0, 0, 0, 0);
+    let results: Vec<_> = children
+        .into_iter()
+        .map(|child| child.wait_with_output())
+        .collect();
+    for result in results {
+        let output = result?;
+        if !output.status.success() {
+            return Err("child failed".into());
+        }
+        let (times, e, m, r, q): (Vec<u64>, u64, u64, u64, u64) =
+            serde_json::from_slice(&output.stdout)?;
+        all.extend(times);
+        errors += e;
+        mixed += m;
+        retries += r;
+        queries += q;
+    }
+    if all.len() != 1800 || queries != 2700 {
+        return Err("incomplete workload".into());
+    }
+    all.sort_unstable();
+    let [p50, p95, p99, max] = [50, 95, 99, 100].map(|p| percentile(&all, p));
+    println!(
+        "saves={} queries={queries} reader_errors={errors} mixed_reads={mixed} retries={retries}",
+        all.len()
+    );
+    println!("microseconds p50={p50} p95={p95} p99={p99} max={max}");
+    if !passes(p99, max, errors, mixed) {
+        return Err("contention gate failed".into());
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_paths() {
+        assert!(paths(&[]).is_err());
+        for (dir, file) in [("target/missing", "Cargo.toml"), ("target", "missing")] {
+            assert!(
+                paths(&[
+                    "--work-dir".into(),
+                    dir.into(),
+                    "--corpus".into(),
+                    file.into()
+                ])
+                .is_err()
+            );
+        }
+    }
+    #[test]
+    fn ranks() {
+        let a: Vec<_> = (1..=101).collect();
+        assert_eq!(percentile(&a, 99), 100);
+        assert_eq!(percentile(&a, 50), 51);
+    }
+    #[test]
+    fn bounds() {
+        for _ in 0..1000 {
+            assert!((200..=300).contains(&delay()));
+        }
+    }
+}
+#[test]
+fn replacement() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch("PRAGMA foreign_keys=ON;")?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    let file = ("a".into(), vec![("abc".into(), "old".into()); 2]);
+    save(&mut db, 1, &file, 0)?;
+    save(&mut db, 1, &file, 1)?;
+    assert!(consistent(&db, 1, 2)?);
+    for table in ["chunks_fts", "names_fts"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))?,
+            2
+        );
+    }
+    db.execute("UPDATE chunk_bodies SET code='0:old' WHERE chunk_id=3", [])?;
+    assert!(!consistent(&db, 1, 2)?);
+    Ok(())
+}
