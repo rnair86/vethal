@@ -92,3 +92,7 @@ All 50 files share the first two durations. Queue includes loop overhead. Write 
 Four writers retried 123 times and missed both limits. One writer never retried and missed p99 only. Both completed every save and query with zero reader errors and zero mixed reads. The four-writer maximum included 2,041.8474 ms acquiring the lock and 454.7067 ms queued. The one-writer maximum included 0.0190 ms acquiring the lock and 578.5693 ms queued.
 
 **Unproven.** These two runs cannot isolate the effect of writer count or establish SQLite's standalone cost. Windows processor load sampled roughly every ten seconds was 29%, 46%, 14%, 57% with four writers and 40%, 100%, 99%, 66% with one. Each configuration ran once, in fixed order, with different total write volume and file mix.
+
+## Revised gate runs
+
+The limits changed after the original gate failed. The baseline bulk run passed the revised max <5 s gate with 2,526.100 ms maximum, 1,800 saves, 1,350 saves retried, 2,700 reader queries, zero reader errors and zero mixed reads. See [per-save CSV](evidence/revised-gates/bulk.csv), [console output](evidence/revised-gates/bulk.txt) and [handoff and commands](evidence/revised-gates/handoff.md). Everyday and collisions were interrupted for handoff and have no result.
