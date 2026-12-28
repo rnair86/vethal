@@ -1,6 +1,6 @@
 # SQLite contention experiment
 
-**Tested on Windows, 2026-12-28. Gate failed.** Stop before milestone 1.1 for a storage and retry decision. The synchronized workload missed both latency limits. The contribution of SQLite alone is unproven.
+**Tested on Windows, 2026-12-28. Issue 1 accepted with a known risk.** Vethal uses the 10-20 ms retry (10 ms plus random 0-10 ms) and SQLite's normal checkpoints; the checkpoint-in-parent option remains evidence only. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints. The two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. All earlier results are kept below. Follow-up [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on the real storage code and requires that if a save passes the 5 s wait, the agent gets the location with an out-of-date warning, never old code. The contribution of SQLite alone remains unproven.
 
 From this directory on D, supply one JSON array per line containing relative path, symbol and code as strings. Use at least 50 distinct paths. The recorded input was the 4,343 pre-split ripgrep pieces from the local test archive. To convert the archive with Python in PowerShell and run offline:
 
@@ -122,7 +122,7 @@ Baseline evidence: [bulk log](evidence/revised-gates/bulk.txt), [bulk CSV](evide
 
 Repeat evidence: [bulk log](evidence/revised-gates/retry-10ms/bulk.txt), [bulk CSV](evidence/revised-gates/retry-10ms/bulk.csv), [everyday log](evidence/revised-gates/retry-10ms/everyday.txt), [everyday CSV](evidence/revised-gates/retry-10ms/everyday.csv), [collisions log](evidence/revised-gates/retry-10ms/collisions.txt), [collisions CSV](evidence/revised-gates/retry-10ms/collisions.csv). [check.py](evidence/revised-gates/check.py) reproduced every save count, retry count, percentile and gate verdict from the logs and CSVs.
 
-**Stopped at step d.** Changing the retry from 200–300 ms to 10–20 ms did not fix collisions: 75% of its saves still retried, and the repeated retries accumulated to p99 498.358 ms against the 200 ms limit. No further tuning was done and the limits were unchanged. The design and issue 1 keep the 200 ms + 0–100 ms retry because step c applies only if all three pass. Milestone 1.1 stays blocked.
+**Stopped at step d.** Changing the retry from 200–300 ms to 10–20 ms did not fix collisions: 75% of its saves still retried, and the repeated retries accumulated to p99 498.358 ms against the 200 ms limit. No further tuning was done and the limits were unchanged. At that step the design and issue 1 still had the 200 ms retry; the later acceptance decision at the top of this file uses the 10–20 ms retry with a known risk and keeps this failure recorded.
 
 **Unproven.** These runs did not sample background CPU load, did not isolate SQLite's cost from lock scheduling, and cover only this PC and these seeded arrival patterns. The 10–20 ms configuration failed collisions on one run; no second sample was taken.
 
@@ -136,7 +136,7 @@ cargo build --release
 target/release/sqlite-contention.exe --workload collisions --passive-checkpoint --work-dir target --corpus target/rg.jsonl
 ```
 
-**Tested. Run 1 failed both limits; run 2 passed. Because either run failed, the experiment stopped here.** Bulk and everyday were not rerun with this option. Issue 4 and milestone 1.1 stay on hold.
+**Tested. Run 1 failed both limits; run 2 passed. Because either run failed, the experiment stopped here.** Bulk and everyday were not rerun with this option. The checkpoint-in-parent option remains evidence only; Vethal uses SQLite's normal checkpoints.
 
 | Run | Saves | Saves retried | Lock retries | Reader errors | Mixed reads | p99 ms | Max ms | Commits >20 ms | Max commit ms | Largest log | Busy checkpoints | Max checkpoint ms | Result |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|
@@ -185,4 +185,4 @@ New trials: [trial-normal](evidence/diagnostic-round/trial-normal/console.txt) a
 | 3 | normal | 18:14:21-18:24:24 | 137.949 | 213.524 | 2 | 1 / 2,400 | 24.975 |
 | 4 | parent | 18:24:26-18:34:29 | 127.082 | 178.598 | 0 | 9 / 2,400 | 106.295 |
 
-All four runs met the collision gate with zero reader errors and zero mixed reads. None of the four slow saves had a slow probe then: the probe cycle overlapping each was 0.92-1.05 ms total, and the largest probe total within ±1 s was 1.401 ms. During run 1's two slow saves the top I/O program was `BackgroundDownload` (about 34-37 MB/s); during run 3's two slow saves it was `sqlite-contention` (22.36 MB/s). Probe-slow cycles occurred only outside slow-save windows, mostly in parent runs 2 and 4 (33 of 35 slow cycles), when `sqlite-contention` was usually the top I/O program; runs 2 and 4 had no saves over 200 ms. Run 1 also had `BackgroundDownload` as top I/O in 450 of 601 seconds. Issue 4 and milestone 1.1 stay on hold.
+All four runs met the collision gate with zero reader errors and zero mixed reads. None of the four slow saves had a slow probe then: the probe cycle overlapping each was 0.92-1.05 ms total, and the largest probe total within ±1 s was 1.401 ms. During run 1's two slow saves the top I/O program was `BackgroundDownload` (about 34-37 MB/s); during run 3's two slow saves it was `sqlite-contention` (22.36 MB/s). Probe-slow cycles occurred only outside slow-save windows, mostly in parent runs 2 and 4 (33 of 35 slow cycles), when `sqlite-contention` was usually the top I/O program; runs 2 and 4 had no saves over 200 ms. Run 1 also had `BackgroundDownload` as top I/O in 450 of 601 seconds. Together with the earlier revised-gates and passive-checkpoint collision runs, the short-retry collisions passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints; the two unexplained failures remain in this file and are accepted as a known risk (follow-up [#9](https://github.com/rnair86/vethal/issues/9)).
