@@ -472,6 +472,24 @@ fn launch(children: &mut Vec<std::process::Child>, command: &mut Command) -> Res
 }
 // Nanoseconds, in CSV order after writer, round and position.
 type Sample = [u64; 6];
+fn sample(
+    scheduled: Instant,
+    attempt: Instant,
+    acquired: Instant,
+    writing: Instant,
+    committing: Instant,
+    done: Instant,
+) -> Sample {
+    [
+        attempt - scheduled,
+        acquired - attempt,
+        writing - acquired,
+        committing - writing,
+        done - committing,
+        done - scheduled,
+    ]
+    .map(|d| d.as_nanos() as u64)
+}
 fn burst(
     db: &mut Connection,
     lock: &File,
@@ -486,17 +504,9 @@ fn burst(
     for i in 0..50 {
         let index = (number * 50 + i) % files.len();
         let (writing, committing, done) = save(db, index + 1, &files[index], number + 1)?;
-        times.push(
-            [
-                attempt - scheduled,
-                acquired - attempt,
-                writing - acquired,
-                committing - writing,
-                done - committing,
-                done - scheduled,
-            ]
-            .map(|d| d.as_nanos() as u64),
-        );
+        times.push(sample(
+            scheduled, attempt, acquired, writing, committing, done,
+        ));
     }
     lock.unlock()?;
     Ok((retries, times))
@@ -573,6 +583,50 @@ fn gate_uses_total_nanoseconds() -> Result<()> {
         } else {
             result?;
         }
+    }
+    Ok(())
+}
+#[test]
+fn phase_columns_and_writer_ids() -> Result<()> {
+    let start = Instant::now();
+    let at = |ns| start + Duration::from_nanos(ns);
+    let row = sample(start, at(1), at(3), at(6), at(10), at(15));
+    assert_eq!(row, [1, 2, 3, 4, 5, 15]);
+    let mut csv = vec![];
+    let outputs = (0..4)
+        .map(|_| {
+            Ok(std::process::Output {
+                status: Default::default(),
+                stdout: serde_json::to_vec(&(vec![row; 450], 0, 0, 0, 675)).unwrap(),
+                stderr: vec![],
+            })
+        })
+        .collect();
+    report(outputs, 4, &mut csv)?;
+    let text = String::from_utf8(csv)?;
+    assert_eq!(
+        text.lines().next(),
+        Some("writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns")
+    );
+    assert_eq!(text.lines().last(), Some("3,8,49,1,2,3,4,5,15"));
+    Ok(())
+}
+#[test]
+fn report_rejects_outlier_and_reader_failures() -> Result<()> {
+    for (max, errors, mixed) in [(2_000_000_000u64, 0, 0), (1, 1, 0), (1, 0, 1)] {
+        let mut rows = vec![[0u64, 0, 0, 0, 1, 1]; 450];
+        rows[0] = [0, 0, 0, 0, max, max];
+        let output = std::process::Output {
+            status: Default::default(),
+            stdout: serde_json::to_vec(&(rows, errors, mixed, 0, 2700))?,
+            stderr: vec![],
+        };
+        assert_eq!(
+            report(vec![Ok(output)], 1, std::io::sink())
+                .unwrap_err()
+                .to_string(),
+            "contention gate failed"
+        );
     }
     Ok(())
 }

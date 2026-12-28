@@ -47,7 +47,9 @@ exit=1
 
 ## Instrumented comparison on Windows, 2026-12-28
 
-**Tested. Both runs failed.** With the same input and working directory as above, run these in order. Each exits 1 on a missed gate. Omitting the writer option still selects four.
+[Four-writer CSV](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/4.csv) and [console output](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/4.txt) · [One-writer CSV](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/1.csv) and [console output](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/1.txt) · [Verification script](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/check.py)
+
+**Tested. Both runs failed.** The measured source is in commit `c3bb47f`. With the same input and working directory as above, run these in order. Each exits 1 on a missed gate. Omitting the writer option still selects four.
 
 ```powershell
 cargo build --release
@@ -68,7 +70,7 @@ Each row measures elapsed wall time with a monotonic clock in nanoseconds. The f
 | commit_ns | Before calling commit | Immediately after successful return |
 | total_ns | Scheduled burst | Immediately after successful commit |
 
-All 50 files share the first two durations. Queue includes loop overhead. Write and commit include any scheduling delays. Commit time does not measure physical disk durability. Percentiles are independent and cannot be added.
+All 50 files share the first two durations. Queue includes loop overhead. Write and commit include any scheduling delays. Commit time can include automatic WAL checkpoint work. It does not measure physical disk durability. Percentiles are independent and cannot be added.
 
 ### Tested results in milliseconds
 
