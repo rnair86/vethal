@@ -53,7 +53,13 @@ fn connect(dir: &Path) -> Result<Connection> {
     )?;
     Ok(db)
 }
-fn save(db: &mut Connection, id: usize, (path, pieces): &Source, generation: usize) -> Result<()> {
+fn save(
+    db: &mut Connection,
+    id: usize,
+    (path, pieces): &Source,
+    generation: usize,
+) -> Result<(Instant, Instant, Instant)> {
+    let writing = Instant::now();
     let tx = db.transaction()?;
     for table in ["chunks_fts", "names_fts"] {
         tx.execute(
@@ -84,8 +90,9 @@ fn save(db: &mut Connection, id: usize, (path, pieces): &Source, generation: usi
             params![key, sym],
         )?;
     }
+    let committing = Instant::now();
     tx.commit()?;
-    Ok(())
+    Ok((writing, committing, Instant::now()))
 }
 fn consistent(db: &Connection, id: usize, count: usize) -> Result<bool> {
     Ok(db.query_row(
@@ -130,7 +137,12 @@ fn held() -> Result<()> {
     let (retries, times) = burst(&mut db, &second, &files, 0, start)?;
     assert!(retries > 0);
     assert_eq!(times.len(), 50);
-    assert!(times.iter().all(|t| *t >= 200000));
+    for [late, lock, queue, write, commit, total] in &times {
+        assert!(*lock >= 200_000_000);
+        assert_eq!(late + lock + queue + write + commit, *total);
+        assert!(*write > 0 && *commit > 0);
+    }
+    assert!(times[49][2] >= times[0][3] + times[0][4]);
     assert!(start.elapsed() >= Duration::from_millis(200));
     release.join().unwrap();
     Ok(())
@@ -199,6 +211,18 @@ fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> 
     Ok(())
 }
 
+fn writer_count(args: &[String]) -> Result<(usize, &[String])> {
+    if let [flag, count, rest @ ..] = args
+        && flag == "--writers"
+    {
+        return match count.as_str() {
+            "1" => Ok((1, rest)),
+            "4" => Ok((4, rest)),
+            _ => Err("--writers must be 1 or 4".into()),
+        };
+    }
+    Ok((4, args))
+}
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     if let [role, dir, input, slot, epoch] = args.as_slice()
@@ -212,7 +236,8 @@ fn main() -> Result<()> {
             epoch.parse()?,
         );
     }
-    let (root, input) = paths(&args)?;
+    let (writers, args) = writer_count(&args)?;
+    let (root, input) = paths(args)?;
     let files = corpus(&input)?;
     let dir = root.join(format!(
         "run-{}",
@@ -245,7 +270,7 @@ fn main() -> Result<()> {
         .as_millis()
         + 3000;
     let mut children = vec![];
-    for (role, n) in [("writer", 4), ("reader", 6)] {
+    for (role, n) in [("writer", writers), ("reader", 6)] {
         for slot in 0..n {
             launch(
                 &mut children,
@@ -265,36 +290,61 @@ fn main() -> Result<()> {
         .map(|child| child.wait_with_output())
         .collect();
     db.execute("DELETE FROM index_meta WHERE key='benchmark'", [])?;
-    report(results)
+    let path = dir.join("saves.csv");
+    println!("writers={writers} raw={}", path.display());
+    report(results, writers, File::create_new(path)?)
 }
-fn report(results: Vec<std::io::Result<std::process::Output>>) -> Result<()> {
+fn report(
+    results: Vec<std::io::Result<std::process::Output>>,
+    writers: usize,
+    mut csv: impl std::io::Write,
+) -> Result<()> {
     let mut all = Vec::new();
     let (mut errors, mut mixed, mut retries, mut queries) = (0, 0, 0, 0);
-    for result in results {
+    writeln!(
+        csv,
+        "writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns"
+    )?;
+    for (slot, result) in results.into_iter().enumerate() {
         let output = result?;
         if !output.status.success() {
             return Err("child failed".into());
         }
-        let (times, e, m, r, q): (Vec<u64>, u64, u64, u64, u64) =
+        let (times, e, m, r, q): (Vec<Sample>, u64, u64, u64, u64) =
             serde_json::from_slice(&output.stdout)?;
+        for (i, [late, lock, queue, write, commit, total]) in times.iter().enumerate() {
+            writeln!(
+                csv,
+                "{slot},{},{},{late},{lock},{queue},{write},{commit},{total}",
+                i / 50,
+                i % 50
+            )?;
+        }
         all.extend(times);
         errors += e;
         mixed += m;
         retries += r;
         queries += q;
     }
-    if all.len() != 1800 || queries != 2700 {
+    if all.len() != writers * 450 || queries != 2700 {
         return Err("incomplete workload".into());
     }
-    all.sort_unstable();
-    let [p50, p95, p99, max] = [50, 95, 99, 100].map(|p| percentile(&all, p));
+    csv.flush()?;
     println!(
         "saves={} queries={queries} reader_errors={errors} mixed_reads={mixed} retries={retries}",
         all.len()
     );
-    println!("microseconds p50={p50} p95={p95} p99={p99} max={max}");
-    if !passes(p99, max, errors, mixed) {
-        return Err("contention gate failed".into());
+    for (column, name) in ["late", "lock", "queue", "write", "commit", "total"]
+        .iter()
+        .enumerate()
+    {
+        let mut values: Vec<_> = all.iter().map(|row| row[column]).collect();
+        values.sort_unstable();
+        let [p50, p95, p99, max] = [50, 95, 99, 100].map(|p| percentile(&values, p));
+        println!("{name}_ns p50={p50} p95={p95} p99={p99} max={max}");
+        if *name == "total" && !passes(p99 / 1000, max / 1000, errors, mixed) {
+            return Err("contention gate failed".into());
+        }
     }
     Ok(())
 }
@@ -420,19 +470,33 @@ fn launch(children: &mut Vec<std::process::Child>, command: &mut Command) -> Res
     }
     Ok(())
 }
+// Nanoseconds, in CSV order after writer, round and position.
+type Sample = [u64; 6];
 fn burst(
     db: &mut Connection,
     lock: &File,
     files: &[Source],
     number: usize,
     scheduled: Instant,
-) -> Result<(u64, Vec<u64>)> {
+) -> Result<(u64, Vec<Sample>)> {
+    let attempt = Instant::now();
     let retries = acquire(lock)?;
+    let acquired = Instant::now();
     let mut times = Vec::with_capacity(50);
     for i in 0..50 {
         let index = (number * 50 + i) % files.len();
-        save(db, index + 1, &files[index], number + 1)?;
-        times.push(scheduled.elapsed().as_micros() as u64);
+        let (writing, committing, done) = save(db, index + 1, &files[index], number + 1)?;
+        times.push(
+            [
+                attempt - scheduled,
+                acquired - attempt,
+                writing - acquired,
+                committing - writing,
+                done - committing,
+                done - scheduled,
+            ]
+            .map(|d| d.as_nanos() as u64),
+        );
     }
     lock.unlock()?;
     Ok((retries, times))
@@ -443,10 +507,12 @@ fn incomplete_or_failed_child() -> Result<()> {
         .arg("--invalid-test-option")
         .output()?;
     assert!(!failed.status.success());
-    let sample = |n: usize, q: u64| serde_json::to_vec(&(vec![1u64; n], 0, 0, 0, q)).unwrap();
+    let sample = |n: usize, q: u64| serde_json::to_vec(&(vec![[1u64; 6]; n], 0, 0, 0, q)).unwrap();
     failed.stdout = sample(1800, 2700);
     assert_eq!(
-        report(vec![Ok(failed)]).unwrap_err().to_string(),
+        report(vec![Ok(failed)], 4, std::io::sink())
+            .unwrap_err()
+            .to_string(),
         "child failed"
     );
     for (n, q) in [
@@ -461,7 +527,34 @@ fn incomplete_or_failed_child() -> Result<()> {
             stdout: sample(n, q),
             stderr: vec![],
         };
-        assert_eq!(report(vec![Ok(output)]).is_ok(), (n, q) == (1800, 2700));
+        assert_eq!(
+            report(vec![Ok(output)], 4, std::io::sink()).is_ok(),
+            (n, q) == (1800, 2700)
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn one_writer() -> Result<()> {
+    for (args, n) in [
+        (vec![], 4),
+        (vec!["--writers", "1"], 1),
+        (vec!["--writers", "4"], 4),
+    ] {
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
+        assert_eq!(writer_count(&args)?.0, n);
+    }
+    assert!(writer_count(&["--writers".into(), "2".into()]).is_err());
+    let mut csv = vec![];
+    let output = std::process::Output {
+        status: Default::default(),
+        stdout: serde_json::to_vec(&(vec![[1u64, 2, 3, 4, 5, 15]; 450], 0, 0, 0, 2700))?,
+        stderr: vec![],
+    };
+    report(vec![Ok(output)], 1, &mut csv)?;
+    let text = String::from_utf8(csv)?;
+    assert_eq!(text.lines().count(), 451);
+    assert_eq!(text.lines().last(), Some("0,8,49,1,2,3,4,5,15"));
     Ok(())
 }

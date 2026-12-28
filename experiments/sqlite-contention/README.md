@@ -44,3 +44,49 @@ microseconds p50=1056151 p95=2226002 p99=2319877 max=2565784
 Error: "contention gate failed"
 exit=1
 ```
+
+## Instrumented comparison on Windows, 2026-12-28
+
+**Tested. Both runs failed.** With the same input and working directory as above, run these in order. Each exits 1 on a missed gate. Omitting the writer option still selects four.
+
+```powershell
+cargo build --release
+target/release/sqlite-contention.exe --writers 4 --work-dir target --corpus target/rg.jsonl
+target/release/sqlite-contention.exe --writers 1 --work-dir target --corpus target/rg.jsonl
+```
+
+The parent writes a separate saves.csv under each new run directory after the children finish. Writer, round and position start at zero. File index in the sorted corpus is `((round * 4 + writer) * 50 + position) % files.len()`. The single writer replays writer zero's exact nine bursts. Total writes therefore drop from 1,800 to 450. Six readers still attempt 2,700 queries over 45 seconds. Input SHA-256 was `4acb65cad8579566022c2532c81450b7eb6cbc6dfb45970abd5c81e8cf63fe12`.
+
+Each row measures elapsed wall time with a monotonic clock in nanoseconds. The first five durations sum to total.
+
+| Column | Start | End |
+|---|---|---|
+| late_ns | Scheduled burst | Enter lock acquisition |
+| lock_ns | Enter lock acquisition | Return with lock, including retries and sleeps |
+| queue_ns | Return with lock | Immediately before this file's transaction begins, including earlier files in the burst |
+| write_ns | Before beginning transaction | Before calling commit, including statement preparation, formatting and both FTS updates |
+| commit_ns | Before calling commit | Immediately after successful return |
+| total_ns | Scheduled burst | Immediately after successful commit |
+
+All 50 files share the first two durations. Queue includes loop overhead. Write and commit include any scheduling delays. Commit time does not measure physical disk durability. Percentiles are independent and cannot be added.
+
+### Tested results in milliseconds
+
+| Writers | Phase | p50 | p95 | p99 | Max |
+|---:|---|---:|---:|---:|---:|
+| 4 | late | 0.5272 | 0.8704 | 0.8712 | 0.8712 |
+| 4 | lock | 936.8178 | 1939.5994 | 2041.8474 | 2041.8474 |
+| 4 | queue | 206.2372 | 526.6104 | 639.2415 | 867.3699 |
+| 4 | write | 0.6556 | 16.0778 | 56.9068 | 179.1327 |
+| 4 | commit | 0.9051 | 43.7304 | 73.4914 | 134.9933 |
+| 4 | total | 1080.7989 | 2097.7443 | 2268.2736 | 2499.4113 |
+| 1 | late | 0.4260 | 0.6328 | 0.6328 | 0.6328 |
+| 1 | lock | 0.0190 | 0.0262 | 0.0262 | 0.0262 |
+| 1 | queue | 214.4850 | 455.6837 | 557.1001 | 578.5693 |
+| 1 | write | 0.6527 | 18.0163 | 38.0535 | 54.1600 |
+| 1 | commit | 0.9275 | 36.8159 | 64.1217 | 88.8665 |
+| 1 | total | 220.1864 | 481.2256 | 558.5184 | 580.3085 |
+
+Four writers retried 123 times and missed both limits. One writer never retried and missed p99 only. Both completed every save and query with zero reader errors and zero mixed reads. The four-writer maximum included 2,041.8474 ms acquiring the lock and 454.7067 ms queued. The one-writer maximum included 0.0190 ms acquiring the lock and 578.5693 ms queued.
+
+**Unproven.** These two runs cannot isolate the effect of writer count or establish SQLite's standalone cost. Windows processor load sampled roughly every ten seconds was 29%, 46%, 14%, 57% with four writers and 40%, 100%, 99%, 66% with one. Each configuration ran once, in fixed order, with different total write volume and file mix.
