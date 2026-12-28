@@ -1,0 +1,10 @@
+label=run4
+mode=parent
+trial_seconds=
+probe_ready_unix_ns=1798500266272851300
+harness_started_unix_ns=1798500266272867200
+harness_finished_unix_ns=1798500869979304100
+exit_code=0
+probe_stopped_unix_ns=1798500870068249800
+raw_dir=target/run-1798500266304469300
+status=complete
