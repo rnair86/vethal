@@ -1,0 +1,11 @@
+label=trial-parent
+mode=parent
+trial_seconds=30
+probe_ready_unix_ns=1798498590220883600
+harness_started_unix_ns=1798498590220896600
+trial_killed=true
+harness_finished_unix_ns=1798498622650481900
+exit_code=1
+probe_stopped_unix_ns=1798498622717593400
+raw_dir=target/run-1798498590265068900
+status=complete

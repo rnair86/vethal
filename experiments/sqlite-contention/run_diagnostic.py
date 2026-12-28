@@ -10,9 +10,9 @@ Each run starts a separate probe process (probe.py) before the benchmark, then
 saves the benchmark console, saves.csv, checkpoints.csv when present, and the
 probe's probe.csv and io.csv under evidence/diagnostic-round/runN.
 
---trial-seconds N runs only the first configuration for N seconds and stops
-both processes, writing to evidence/diagnostic-round/trial instead. It is for
-checking the logs, not for a gate result.
+--trial-seconds N runs both configurations for N seconds each and stops both
+processes, writing to evidence/diagnostic-round/trial-normal and trial-parent.
+It is for checking the logs, not for a gate result.
 
 All timestamps in the new logs use UTC Unix time; the benchmark console now
 prints epoch_unix_ms for the test start, so saves.csv and checkpoints.csv can be
@@ -89,6 +89,14 @@ def append_exit(path, code):
         handle.write(f"exit={code}\n")
 
 
+def console_tail(text, limit=1600):
+    lines = text.splitlines()
+    tail = "\n".join(lines[-20:])
+    if len(tail) > limit:
+        tail = tail[-limit:]
+    return tail
+
+
 def run_one(label, mode, out_dir, trial_seconds=None):
     if out_dir.exists() and any(out_dir.iterdir()):
         raise RuntimeError(
@@ -97,6 +105,7 @@ def run_one(label, mode, out_dir, trial_seconds=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     remove_file(EXP_DIR / STOP_FILE)
     remove_file(EXP_DIR / PROBE_FILE)
+    existing_runs = {path.name for path in WORK_DIR.glob("run-*")}
 
     probe_console = out_dir / "probe-console.txt"
     probe_args = [
@@ -128,19 +137,15 @@ def run_one(label, mode, out_dir, trial_seconds=None):
         meta.append(f"probe_ready_unix_ns={probe_ready}")
 
         console_path = out_dir / "console.txt"
-        harness_args = [
-            str(EXE),
-            "--workload",
-            "collisions",
-            "--work-dir",
-            "target",
-            "--corpus",
-            "target/rg.jsonl",
-        ]
+        harness_args = [str(EXE), "--workload", "collisions"]
         if mode == "parent":
-            harness_args.insert(2, "--passive-checkpoint")
+            harness_args.append("--passive-checkpoint")
+        harness_args.extend(
+            ["--work-dir", "target", "--corpus", "target/rg.jsonl"]
+        )
         harness_started = time.time_ns()
         meta.append(f"harness_started_unix_ns={harness_started}")
+        killed = False
         with open(console_path, "w", encoding="utf-8") as console_out:
             harness = subprocess.Popen(
                 harness_args,
@@ -155,6 +160,7 @@ def run_one(label, mode, out_dir, trial_seconds=None):
                 while time.time() < deadline and harness.poll() is None:
                     time.sleep(0.1)
                 if harness.poll() is None:
+                    killed = True
                     subprocess.run(
                         ["taskkill", "/PID", str(harness.pid), "/T", "/F"],
                         stdout=subprocess.DEVNULL,
@@ -190,20 +196,71 @@ def run_one(label, mode, out_dir, trial_seconds=None):
         match = re.search(r"raw=(.+)$", line)
         if match:
             raw_match = match.group(1).strip()
-    if raw_match:
-        raw_dir = (EXP_DIR / raw_match).parent
+    raw_dir = (EXP_DIR / raw_match).parent if raw_match else None
+    if raw_dir is None and trial_seconds is not None:
+        new_runs = sorted(
+            path
+            for path in WORK_DIR.glob("run-*")
+            if path.name not in existing_runs
+        )
+        if new_runs:
+            raw_dir = new_runs[-1]
+            meta.append(f"raw_dir={raw_dir.relative_to(EXP_DIR).as_posix()}")
+    if raw_dir is not None:
         saves = raw_dir / "saves.csv"
         if saves.exists():
             shutil.copy2(saves, out_dir / "saves.csv")
         checkpoints = raw_dir / "checkpoints.csv"
         if checkpoints.exists():
             shutil.copy2(checkpoints, out_dir / "checkpoints.csv")
-        meta.append(f"raw_dir={raw_dir.relative_to(EXP_DIR).as_posix()}")
+        if raw_match:
+            meta.append(f"raw_dir={raw_dir.relative_to(EXP_DIR).as_posix()}")
+    tail = console_tail(text)
+    if trial_seconds is not None and not killed and code != 0:
+        meta.append("status=failed")
+        (out_dir / "meta.txt").write_text(
+            "\n".join(meta) + "\n", encoding="utf-8"
+        )
+        raise RuntimeError(
+            f"{label}: harness exited {code}; console tail:\n{tail}"
+        )
     if trial_seconds is None:
+        saves = out_dir / "saves.csv"
+        gate_failed = (
+            code == 1
+            and 'Error: "contention gate failed"' in text
+            and "epoch_unix_ms=" in text
+            and saves.exists()
+            and len(saves.read_text(encoding="utf-8").splitlines()) == 481
+        )
+        if code != 0 and not gate_failed:
+            meta.append("status=failed")
+            (out_dir / "meta.txt").write_text(
+                "\n".join(meta) + "\n", encoding="utf-8"
+            )
+            raise RuntimeError(
+                f"{label}: harness exited {code}; console tail:\n{tail}"
+            )
+        if gate_failed:
+            meta.append("gate_failed=true")
         if "epoch_unix_ms=" not in text:
-            raise RuntimeError(f"{label}: console is missing epoch_unix_ms")
-        if not (out_dir / "saves.csv").exists():
-            raise RuntimeError(f"{label}: saves.csv was not copied")
+            meta.append("status=failed")
+            (out_dir / "meta.txt").write_text(
+                "\n".join(meta) + "\n", encoding="utf-8"
+            )
+            raise RuntimeError(
+                f"{label}: console is missing epoch_unix_ms (exit {code});"
+                f" console tail:\n{tail}"
+            )
+        if not saves.exists():
+            meta.append("status=failed")
+            (out_dir / "meta.txt").write_text(
+                "\n".join(meta) + "\n", encoding="utf-8"
+            )
+            raise RuntimeError(
+                f"{label}: saves.csv was not copied (exit {code});"
+                f" console tail:\n{tail}"
+            )
     meta.append("status=complete")
     (out_dir / "meta.txt").write_text("\n".join(meta) + "\n", encoding="utf-8")
 
@@ -245,13 +302,21 @@ def main():
     args = parser.parse_args()
     ensure_build()
     if args.trial_seconds is not None:
-        run_one(
-            "trial",
-            "normal",
-            EVIDENCE / "trial",
-            trial_seconds=args.trial_seconds,
-        )
-        print("trial complete: evidence/diagnostic-round/trial")
+        for label, mode in [
+            ("trial-normal", "normal"),
+            ("trial-parent", "parent"),
+        ]:
+            print(f"starting {label} at {time.strftime('%H:%M:%S')}")
+            run_one(
+                label,
+                mode,
+                EVIDENCE / label,
+                trial_seconds=args.trial_seconds,
+            )
+            print(
+                f"finished {label} at {time.strftime('%H:%M:%S')}:"
+                f" evidence/diagnostic-round/{label}"
+            )
         return
     plans = [
         ("run1", "normal"),
@@ -259,9 +324,20 @@ def main():
         ("run3", "normal"),
         ("run4", "parent"),
     ]
-    for index, (label, mode) in enumerate(plans, start=1):
+    for label, mode in plans:
+        out_dir = EVIDENCE / label
+        meta_path = out_dir / "meta.txt"
+        if meta_path.exists():
+            meta_text = meta_path.read_text(encoding="utf-8", errors="replace")
+            if "status=complete" in meta_text.splitlines():
+                print(f"skipping completed {label} (kept untouched)")
+                continue
+            raise RuntimeError(
+                f"incomplete run directory exists:"
+                f" {out_dir.relative_to(EXP_DIR)}; rename it before resuming"
+            )
         print(f"starting {label} ({mode}) at {time.strftime('%H:%M:%S')}")
-        run_one(label, mode, EVIDENCE / label)
+        run_one(label, mode, out_dir)
         print(f"finished {label} ({mode}) at {time.strftime('%H:%M:%S')}")
     print("diagnostic runs complete: evidence/diagnostic-round/run1..run4")
 

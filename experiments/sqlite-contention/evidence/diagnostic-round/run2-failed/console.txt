@@ -1,0 +1,2 @@
+Error: "expected workload bulk, everyday or collisions"
+exit=1

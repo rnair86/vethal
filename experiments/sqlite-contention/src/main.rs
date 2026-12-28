@@ -326,6 +326,7 @@ fn checkpoint_loop(dir: &Path, start: Instant, duration_ms: u64) -> Result<(u64,
         csv,
         "call,start_ms,duration_ns,busy,log,checkpointed,log_bytes,largest_log_bytes"
     )?;
+    csv.flush()?;
     let mut calls = 0u64;
     let mut largest_pages = 0u64;
     let mut due = 0u64;
@@ -346,6 +347,7 @@ fn checkpoint_loop(dir: &Path, start: Instant, duration_ms: u64) -> Result<(u64,
             pages * page_size,
             largest_pages * page_size
         )?;
+        csv.flush()?;
         calls += 1;
         due += CHECKPOINT_INTERVAL_MS;
     }
