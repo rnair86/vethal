@@ -558,3 +558,21 @@ fn one_writer() -> Result<()> {
     assert_eq!(text.lines().last(), Some("0,8,49,1,2,3,4,5,15"));
     Ok(())
 }
+#[test]
+fn gate_uses_total_nanoseconds() -> Result<()> {
+    for total in [199_999_999u64, 200_000_000] {
+        let row = [0, 100_000_000, 0, 90_000_000, total - 190_000_000, total];
+        let output = std::process::Output {
+            status: Default::default(),
+            stdout: serde_json::to_vec(&(vec![row; 450], 0, 0, 0, 2700))?,
+            stderr: vec![],
+        };
+        let result = report(vec![Ok(output)], 1, std::io::sink());
+        if total == 200_000_000 {
+            assert_eq!(result.unwrap_err().to_string(), "contention gate failed");
+        } else {
+            result?;
+        }
+    }
+    Ok(())
+}
