@@ -1,3 +1,4 @@
+use rand::{Rng, SeedableRng, rngs::StdRng};
 use rusqlite::{Connection, params};
 use std::{
     collections::BTreeMap,
@@ -134,10 +135,11 @@ fn held() -> Result<()> {
         sleep(Duration::from_millis(80));
         drop(guard)
     });
-    let (retries, times) = burst(&mut db, &second, &files, 0, start)?;
+    let (retries, times) = save_files(&mut db, &second, &files, (0, 1, 50), start)?;
     assert!(retries > 0);
     assert_eq!(times.len(), 50);
-    for [late, lock, queue, write, commit, total] in &times {
+    for [late, lock, queue, write, commit, total, attempts] in &times {
+        assert!(*attempts > 0);
         assert!(*lock >= 200_000_000);
         assert_eq!(late + lock + queue + write + commit, *total);
         assert!(*write > 0 && *commit > 0);
@@ -166,7 +168,83 @@ fn acquire(file: &File) -> Result<u64> {
 fn wait(start: Instant, ms: u64) {
     sleep((start + Duration::from_millis(ms)).saturating_duration_since(Instant::now()));
 }
-fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+enum Workload {
+    Legacy,
+    Bulk,
+    Everyday,
+    Collisions,
+}
+impl Workload {
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            "legacy" => Ok(Self::Legacy),
+            "bulk" => Ok(Self::Bulk),
+            "everyday" => Ok(Self::Everyday),
+            "collisions" => Ok(Self::Collisions),
+            _ => Err("expected workload bulk, everyday or collisions".into()),
+        }
+    }
+    fn duration_ms(self) -> u64 {
+        match self {
+            Self::Everyday => 1_200_000,
+            Self::Collisions => 600_000,
+            _ => 45_000,
+        }
+    }
+    fn files_per_save(self) -> usize {
+        match self {
+            Self::Legacy | Self::Bulk => 50,
+            _ => 1,
+        }
+    }
+    fn schedule(self, slot: usize, file_count: usize) -> Vec<(u64, usize)> {
+        const SEED: u64 = 20261228;
+        match self {
+            Self::Legacy | Self::Bulk => (0..9)
+                .map(|round| (round as u64 * 5000, ((round * 4 + slot) * 50) % file_count))
+                .collect(),
+            Self::Collisions => {
+                let mut rng = StdRng::seed_from_u64(SEED);
+                (0..120)
+                    .map(|round| {
+                        let files = rand::seq::index::sample(&mut rng, file_count, 4);
+                        (round * 5000, files.index(slot))
+                    })
+                    .collect()
+            }
+            Self::Everyday => {
+                let mut rng = StdRng::seed_from_u64(SEED + slot as u64);
+                let mut due = 0;
+                let mut schedule = Vec::new();
+                loop {
+                    due += rng.random_range(2000..=8000);
+                    if due >= self.duration_ms() {
+                        break;
+                    }
+                    schedule.push((due, rng.random_range(0..file_count)));
+                }
+                schedule
+            }
+        }
+    }
+    fn passes(self, p99: u64, max: u64, errors: u64, mixed: u64) -> bool {
+        if self == Self::Bulk {
+            max < 5_000_000 && errors == 0 && mixed == 0
+        } else {
+            passes(p99, max, errors, mixed)
+        }
+    }
+}
+
+fn worker(
+    role: &str,
+    dir: &Path,
+    files: &[Source],
+    slot: usize,
+    epoch: u64,
+    workload: Workload,
+) -> Result<()> {
     let remaining =
         (SystemTime::UNIX_EPOCH + Duration::from_millis(epoch)).duration_since(SystemTime::now())?;
     let start = Instant::now() + remaining;
@@ -175,21 +253,20 @@ fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> 
     if role == "writer" {
         let mut db = writer_db(dir, &env::var("VETHAL_BENCH_RUN")?)?;
         let lock = File::options().write(true).open(dir.join("sync.lock"))?;
-        for round in 0..9 {
-            let ms = round as u64 * 5000;
+        for (round, (ms, file)) in workload.schedule(slot, files.len()).into_iter().enumerate() {
             wait(start, ms);
-            let (attempts, samples) = burst(
+            let (attempts, samples) = save_files(
                 &mut db,
                 &lock,
                 files,
-                round * 4 + slot,
+                (file, round * 4 + slot + 1, workload.files_per_save()),
                 start + Duration::from_millis(ms),
             )?;
             retries += attempts;
             times.extend(samples);
         }
     } else {
-        for i in 0..450 {
+        for i in 0..(workload.duration_ms() / 100) as usize {
             wait(start, i as u64 * 100);
             queries += 1;
             let index = (i * 6 + slot) % files.len();
@@ -202,7 +279,7 @@ fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> 
                 }
             }
         }
-        wait(start, 45000);
+        wait(start, workload.duration_ms());
     }
     println!(
         "{}",
@@ -225,7 +302,7 @@ fn writer_count(args: &[String]) -> Result<(usize, &[String])> {
 }
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if let [role, dir, input, slot, epoch] = args.as_slice()
+    if let [role, dir, input, slot, epoch, workload] = args.as_slice()
         && matches!(role.as_str(), "writer" | "reader")
     {
         return worker(
@@ -234,9 +311,21 @@ fn main() -> Result<()> {
             &corpus(Path::new(input))?,
             slot.parse()?,
             epoch.parse()?,
+            Workload::parse(workload)?,
         );
     }
-    let (writers, args) = writer_count(&args)?;
+    let (name, args) = if let [flag, name, rest @ ..] = args.as_slice()
+        && flag == "--workload"
+    {
+        (name.as_str(), rest)
+    } else {
+        ("legacy", args.as_slice())
+    };
+    let workload = Workload::parse(name)?;
+    let (writers, args) = writer_count(args)?;
+    if workload != Workload::Legacy && writers != 4 {
+        return Err("revised workloads require four writers".into());
+    }
     let (root, input) = paths(args)?;
     let files = corpus(&input)?;
     let dir = root.join(format!(
@@ -281,6 +370,7 @@ fn main() -> Result<()> {
                     .arg(&input)
                     .arg(slot.to_string())
                     .arg(epoch.to_string())
+                    .arg(name)
                     .stdout(Stdio::piped()),
             )?;
         }
@@ -291,19 +381,33 @@ fn main() -> Result<()> {
         .collect();
     db.execute("DELETE FROM index_meta WHERE key='benchmark'", [])?;
     let path = dir.join("saves.csv");
-    println!("writers={writers} raw={}", path.display());
-    report(results, writers, File::create_new(path)?)
+    println!("workload={name} writers={writers} raw={}", path.display());
+    let saves = (0..writers)
+        .map(|slot| workload.schedule(slot, files.len()).len() * workload.files_per_save())
+        .sum();
+    let queries = workload.duration_ms() / 100 * 6;
+    report_workload(results, workload, saves, queries, File::create_new(path)?)
 }
+#[cfg(test)]
 fn report(
     results: Vec<std::io::Result<std::process::Output>>,
     writers: usize,
+    csv: impl std::io::Write,
+) -> Result<()> {
+    report_workload(results, Workload::Legacy, writers * 450, 2700, csv)
+}
+fn report_workload(
+    results: Vec<std::io::Result<std::process::Output>>,
+    workload: Workload,
+    expected_saves: usize,
+    expected_queries: u64,
     mut csv: impl std::io::Write,
 ) -> Result<()> {
     let mut all = Vec::new();
     let (mut errors, mut mixed, mut retries, mut queries) = (0, 0, 0, 0);
     writeln!(
         csv,
-        "writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns"
+        "writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns,retry_attempts"
     )?;
     for (slot, result) in results.into_iter().enumerate() {
         let output = result?;
@@ -312,12 +416,12 @@ fn report(
         }
         let (times, e, m, r, q): (Vec<Sample>, u64, u64, u64, u64) =
             serde_json::from_slice(&output.stdout)?;
-        for (i, [late, lock, queue, write, commit, total]) in times.iter().enumerate() {
+        for (i, [late, lock, queue, write, commit, total, attempts]) in times.iter().enumerate() {
             writeln!(
                 csv,
-                "{slot},{},{},{late},{lock},{queue},{write},{commit},{total}",
-                i / 50,
-                i % 50
+                "{slot},{},{},{late},{lock},{queue},{write},{commit},{total},{attempts}",
+                i / workload.files_per_save(),
+                i % workload.files_per_save()
             )?;
         }
         all.extend(times);
@@ -326,10 +430,14 @@ fn report(
         retries += r;
         queries += q;
     }
-    if all.len() != writers * 450 || queries != 2700 {
+    if all.len() != expected_saves || queries != expected_queries {
         return Err("incomplete workload".into());
     }
     csv.flush()?;
+    println!(
+        "saves_retried={}",
+        all.iter().filter(|row| row[6] > 0).count()
+    );
     println!(
         "saves={} queries={queries} reader_errors={errors} mixed_reads={mixed} retries={retries}",
         all.len()
@@ -342,7 +450,7 @@ fn report(
         values.sort_unstable();
         let [p50, p95, p99, max] = [50, 95, 99, 100].map(|p| percentile(&values, p));
         println!("{name}_ns p50={p50} p95={p95} p99={p99} max={max}");
-        if *name == "total" && !passes(p99 / 1000, max / 1000, errors, mixed) {
+        if *name == "total" && !workload.passes(p99 / 1000, max / 1000, errors, mixed) {
             return Err("contention gate failed".into());
         }
     }
@@ -471,7 +579,7 @@ fn launch(children: &mut Vec<std::process::Child>, command: &mut Command) -> Res
     Ok(())
 }
 // Nanoseconds, in CSV order after writer, round and position.
-type Sample = [u64; 6];
+type Sample = [u64; 7];
 fn sample(
     scheduled: Instant,
     attempt: Instant,
@@ -479,8 +587,9 @@ fn sample(
     writing: Instant,
     committing: Instant,
     done: Instant,
+    retries: u64,
 ) -> Sample {
-    [
+    let [late, lock, queue, write, commit, total] = [
         attempt - scheduled,
         acquired - attempt,
         writing - acquired,
@@ -488,24 +597,26 @@ fn sample(
         done - committing,
         done - scheduled,
     ]
-    .map(|d| d.as_nanos() as u64)
+    .map(|d| d.as_nanos() as u64);
+    [late, lock, queue, write, commit, total, retries]
 }
-fn burst(
+fn save_files(
     db: &mut Connection,
     lock: &File,
     files: &[Source],
-    number: usize,
+    batch: (usize, usize, usize),
     scheduled: Instant,
 ) -> Result<(u64, Vec<Sample>)> {
+    let (first_file, generation, count) = batch;
     let attempt = Instant::now();
     let retries = acquire(lock)?;
     let acquired = Instant::now();
-    let mut times = Vec::with_capacity(50);
-    for i in 0..50 {
-        let index = (number * 50 + i) % files.len();
-        let (writing, committing, done) = save(db, index + 1, &files[index], number + 1)?;
+    let mut times = Vec::with_capacity(count);
+    for i in 0..count {
+        let index = (first_file + i) % files.len();
+        let (writing, committing, done) = save(db, index + 1, &files[index], generation)?;
         times.push(sample(
-            scheduled, attempt, acquired, writing, committing, done,
+            scheduled, attempt, acquired, writing, committing, done, retries,
         ));
     }
     lock.unlock()?;
@@ -517,7 +628,7 @@ fn incomplete_or_failed_child() -> Result<()> {
         .arg("--invalid-test-option")
         .output()?;
     assert!(!failed.status.success());
-    let sample = |n: usize, q: u64| serde_json::to_vec(&(vec![[1u64; 6]; n], 0, 0, 0, q)).unwrap();
+    let sample = |n: usize, q: u64| serde_json::to_vec(&(vec![[1u64; 7]; n], 0, 0, 0, q)).unwrap();
     failed.stdout = sample(1800, 2700);
     assert_eq!(
         report(vec![Ok(failed)], 4, std::io::sink())
@@ -559,19 +670,19 @@ fn one_writer() -> Result<()> {
     let mut csv = vec![];
     let output = std::process::Output {
         status: Default::default(),
-        stdout: serde_json::to_vec(&(vec![[1u64, 2, 3, 4, 5, 15]; 450], 0, 0, 0, 2700))?,
+        stdout: serde_json::to_vec(&(vec![[1u64, 2, 3, 4, 5, 15, 0]; 450], 0, 0, 0, 2700))?,
         stderr: vec![],
     };
     report(vec![Ok(output)], 1, &mut csv)?;
     let text = String::from_utf8(csv)?;
     assert_eq!(text.lines().count(), 451);
-    assert_eq!(text.lines().last(), Some("0,8,49,1,2,3,4,5,15"));
+    assert_eq!(text.lines().last(), Some("0,8,49,1,2,3,4,5,15,0"));
     Ok(())
 }
 #[test]
 fn gate_uses_total_nanoseconds() -> Result<()> {
     for total in [199_999_999u64, 200_000_000] {
-        let row = [0, 100_000_000, 0, 90_000_000, total - 190_000_000, total];
+        let row = [0, 100_000_000, 0, 90_000_000, total - 190_000_000, total, 0];
         let output = std::process::Output {
             status: Default::default(),
             stdout: serde_json::to_vec(&(vec![row; 450], 0, 0, 0, 2700))?,
@@ -590,8 +701,8 @@ fn gate_uses_total_nanoseconds() -> Result<()> {
 fn phase_columns_and_writer_ids() -> Result<()> {
     let start = Instant::now();
     let at = |ns| start + Duration::from_nanos(ns);
-    let row = sample(start, at(1), at(3), at(6), at(10), at(15));
-    assert_eq!(row, [1, 2, 3, 4, 5, 15]);
+    let row = sample(start, at(1), at(3), at(6), at(10), at(15), 7);
+    assert_eq!(row, [1, 2, 3, 4, 5, 15, 7]);
     let mut csv = vec![];
     let outputs = (0..4)
         .map(|_| {
@@ -606,16 +717,18 @@ fn phase_columns_and_writer_ids() -> Result<()> {
     let text = String::from_utf8(csv)?;
     assert_eq!(
         text.lines().next(),
-        Some("writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns")
+        Some(
+            "writer,round,position,late_ns,lock_ns,queue_ns,write_ns,commit_ns,total_ns,retry_attempts"
+        )
     );
-    assert_eq!(text.lines().last(), Some("3,8,49,1,2,3,4,5,15"));
+    assert_eq!(text.lines().last(), Some("3,8,49,1,2,3,4,5,15,7"));
     Ok(())
 }
 #[test]
 fn report_rejects_outlier_and_reader_failures() -> Result<()> {
     for (max, errors, mixed) in [(2_000_000_000u64, 0, 0), (1, 1, 0), (1, 0, 1)] {
-        let mut rows = vec![[0u64, 0, 0, 0, 1, 1]; 450];
-        rows[0] = [0, 0, 0, 0, max, max];
+        let mut rows = vec![[0u64, 0, 0, 0, 1, 1, 0]; 450];
+        rows[0] = [0, 0, 0, 0, max, max, 0];
         let output = std::process::Output {
             status: Default::default(),
             stdout: serde_json::to_vec(&(rows, errors, mixed, 0, 2700))?,
@@ -629,4 +742,28 @@ fn report_rejects_outlier_and_reader_failures() -> Result<()> {
         );
     }
     Ok(())
+}
+#[test]
+fn revised_workloads() {
+    let collision = Workload::Collisions;
+    let schedules: Vec<_> = (0..4).map(|slot| collision.schedule(slot, 209)).collect();
+    for round in 0..120 {
+        let files: std::collections::BTreeSet<_> = schedules.iter().map(|s| s[round].1).collect();
+        assert_eq!(files.len(), 4);
+        assert!(schedules.iter().all(|s| s[round].0 == round as u64 * 5000));
+    }
+    for slot in 0..4 {
+        let everyday = Workload::Everyday.schedule(slot, 209);
+        assert_eq!(everyday, Workload::Everyday.schedule(slot, 209));
+        let mut previous = 0;
+        for (due, file) in everyday {
+            assert!((2000..=8000).contains(&(due - previous)));
+            assert!(due < 1_200_000 && file < 209);
+            previous = due;
+        }
+    }
+    assert!(Workload::Bulk.passes(400000, 4_999_999, 0, 0));
+    assert!(!Workload::Bulk.passes(400000, 5_000_000, 0, 0));
+    assert!(!Workload::Bulk.passes(1, 2, 1, 0));
+    assert!(!collision.passes(200_000, 201_000, 0, 0));
 }
