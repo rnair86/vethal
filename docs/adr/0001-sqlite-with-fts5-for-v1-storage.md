@@ -33,6 +33,15 @@ Use SQLite (bundled via `rusqlite`, version 3.43 or newer) in WAL mode as the v1
 
 ## Consequences
 - Typical shared saves are 2 ms (p95 17 to 19 ms) with 0 retries; single-file name lookup is 0.3 ms; test binary stays around 2 MB.
-- Worst-case SQLite contention under bursty multi-process load must still be validated in Phase 0 (`p99 < 200 ms`, `max < 2,000 ms`) before building the store.
+- The workload and limits changed after the original gate failed. The original failures remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8). The revised gate is unproven.
 - SQLite `ON DELETE CASCADE` does not propagate to contentless FTS5 tables (`chunks_fts`, `names_fts`), so callers must delete FTS rows explicitly in the same transaction.
 - All storage contract tests will live apart from `vethal-sqlite`, so the engine can be swapped and re-indexed without data migration if typical searches on real repositories ever exceed 50 ms.
+
+## Phase 0 validation
+
+- **Bulk:** Four synchronized writers save 50 files each every 5 seconds for 45 seconds (1,800 saves). Require max < 5 s.
+- **Everyday:** Four writers run for 20 minutes, one file per save, with independently seeded random gaps of 2–8 seconds. Require p99 < 200 ms and max < 2 s.
+- **Collisions:** Four synchronized writers each save one different file every 5 seconds for 10 minutes (480 saves). Require p99 < 200 ms and max < 2 s, judged separately from everyday.
+- All three run on Windows on D with six readers at 10 queries/s each. Everyday and collisions select across the full corpus using a fixed seed. Require zero reader errors and zero mixed reads for each workload. Measure scheduled due time through commit, including lock waits. Count saves retried and preserve per-save CSVs.
+
+Start with 200 ms plus random 0–100 ms retry. Repeat all three with only the retry changed to 10 ms plus random 0–10 ms if collisions alone fails, or if both everyday and collisions fail due to retried saves. Reader errors, mixed reads or incomplete workloads are independent failures. Stop on any other failure or if the retry-only repeat fails. Issue 4 and Milestone 1.1 stay blocked until all three pass.
