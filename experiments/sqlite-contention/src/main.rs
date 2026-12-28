@@ -44,7 +44,10 @@ fn corpus(path: &Path) -> Result<Vec<Source>> {
     Ok(files.into_iter().collect())
 }
 fn connect(dir: &Path) -> Result<Connection> {
-    let db = Connection::open(dir.join("index.db"))?;
+    let db = Connection::open_with_flags(
+        dir.join("index.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
     db.execute_batch(
         "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
     )?;
@@ -113,12 +116,20 @@ fn held() -> Result<()> {
     let guard = File::create(path)?;
     guard.lock()?;
     let second = File::options().write(true).open(path)?;
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    let files: Vec<Source> = (0..50)
+        .map(|i| (i.to_string(), vec![("abc".into(), "code".into())]))
+        .collect();
     let start = Instant::now();
     let release = std::thread::spawn(move || {
         sleep(Duration::from_millis(80));
         drop(guard)
     });
-    assert!(acquire(&second)? > 0);
+    let (retries, times) = burst(&mut db, &second, &files, 0, start)?;
+    assert!(retries > 0);
+    assert_eq!(times.len(), 50);
+    assert!(times.iter().all(|t| *t >= 200000));
     assert!(start.elapsed() >= Duration::from_millis(200));
     release.join().unwrap();
     Ok(())
@@ -149,18 +160,20 @@ fn worker(role: &str, dir: &Path, files: &[Source], slot: usize, epoch: u64) -> 
     let mut times = vec![];
     let (mut errors, mut mixed, mut retries, mut queries) = (0u64, 0u64, 0u64, 0u64);
     if role == "writer" {
-        let mut db = connect(dir)?;
+        let mut db = writer_db(dir, &env::var("VETHAL_BENCH_RUN")?)?;
         let lock = File::options().write(true).open(dir.join("sync.lock"))?;
         for round in 0..9 {
             let ms = round as u64 * 5000;
             wait(start, ms);
-            retries += acquire(&lock)?;
-            for i in 0..50 {
-                let index = (round * 200 + slot * 50 + i) % files.len();
-                save(&mut db, index + 1, &files[index], 1 + round * 4 + slot)?;
-                times.push((start + Duration::from_millis(ms)).elapsed().as_micros() as u64);
-            }
-            lock.unlock()?;
+            let (attempts, samples) = burst(
+                &mut db,
+                &lock,
+                files,
+                round * 4 + slot,
+                start + Duration::from_millis(ms),
+            )?;
+            retries += attempts;
+            times.extend(samples);
         }
     } else {
         for i in 0..450 {
@@ -208,12 +221,15 @@ fn main() -> Result<()> {
     ));
     fs::create_dir(&dir)?;
     File::create_new(dir.join("sync.lock"))?;
+    File::create_new(dir.join("index.db"))?;
     let mut db = connect(&dir)?;
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     if mode != "wal" {
         return Err("WAL unavailable".into());
     }
     db.execute_batch(include_str!("../schema.sql"))?;
+    let run = rand::random::<u128>().to_string();
+    db.execute("INSERT INTO index_meta VALUES('benchmark',?)", [&run])?;
     for (i, file) in files.iter().enumerate() {
         save(&mut db, i + 1, file, 0)?;
     }
@@ -230,16 +246,17 @@ fn main() -> Result<()> {
     let mut children = vec![];
     for (role, n) in [("writer", 4), ("reader", 6)] {
         for slot in 0..n {
-            children.push(
+            launch(
+                &mut children,
                 Command::new(env::current_exe()?)
+                    .env("VETHAL_BENCH_RUN", &run)
                     .arg(role)
                     .arg(&dir)
                     .arg(&input)
                     .arg(slot.to_string())
                     .arg(epoch.to_string())
-                    .stdout(Stdio::piped())
-                    .spawn()?,
-            );
+                    .stdout(Stdio::piped()),
+            )?;
         }
     }
     let mut all = Vec::new();
@@ -248,6 +265,7 @@ fn main() -> Result<()> {
         .into_iter()
         .map(|child| child.wait_with_output())
         .collect();
+    db.execute("DELETE FROM index_meta WHERE key='benchmark'", [])?;
     for result in results {
         let output = result?;
         if !output.status.success() {
@@ -316,6 +334,7 @@ fn replacement() -> Result<()> {
     save(&mut db, 1, &file, 0)?;
     save(&mut db, 1, &file, 1)?;
     assert!(consistent(&db, 1, 2)?);
+    assert!(!consistent(&db, 1, 1)?);
     for table in ["chunks_fts", "names_fts"] {
         assert_eq!(
             db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
@@ -326,4 +345,86 @@ fn replacement() -> Result<()> {
     db.execute("UPDATE chunk_bodies SET code='0:old' WHERE chunk_id=3", [])?;
     assert!(!consistent(&db, 1, 2)?);
     Ok(())
+}
+#[test]
+fn rejects_unrelated_database() -> Result<()> {
+    let dir = Path::new("target").join(format!("guard-{}", rand::random::<u64>()));
+    fs::create_dir(&dir)?;
+    File::create_new(dir.join("sync.lock"))?;
+    assert!(writer_db(&dir, "new").is_err());
+    assert!(!dir.join("index.db").exists());
+    File::create_new(dir.join("index.db"))?;
+    let db = connect(&dir)?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    assert!(writer_db(&dir, "new").is_err());
+    db.execute("INSERT INTO index_meta VALUES('benchmark','new')", [])?;
+    assert!(writer_db(&dir, "old").is_err());
+    writer_db(&dir, "new")?;
+    Ok(())
+}
+
+fn writer_db(dir: &Path, run: &str) -> Result<Connection> {
+    let db = connect(dir)?;
+    db.query_row(
+        "SELECT 1 FROM index_meta WHERE key='benchmark' AND value=?",
+        [run],
+        |_| Ok(()),
+    )?;
+    Ok(db)
+}
+#[test]
+fn minimum_corpus() -> Result<()> {
+    let path = Path::new("target/min.jsonl");
+    let rows = (0..49)
+        .map(|i| format!("[\"{i}\",\"s\",\"c\"]\n"))
+        .collect::<String>();
+    fs::write(path, format!("{rows}[\"0\",\"s\",\"c\"]"))?;
+    assert!(corpus(path).is_err());
+    fs::write(path, format!("{rows}[\"49\",\"s\",\"c\"]"))?;
+    assert_eq!(corpus(path)?.len(), 50);
+    Ok(())
+}
+#[test]
+fn launch_failure() -> Result<()> {
+    let mut children = vec![];
+    launch(
+        &mut children,
+        Command::new(env::current_exe()?)
+            .arg("--list")
+            .stdout(Stdio::null()),
+    )?;
+    assert!(launch(&mut children, &mut Command::new("target/nonexistent.exe")).is_err());
+    assert!(children[0].try_wait()?.is_some());
+    Ok(())
+}
+
+fn launch(children: &mut Vec<std::process::Child>, command: &mut Command) -> Result<()> {
+    match command.spawn() {
+        Ok(child) => children.push(child),
+        Err(error) => {
+            for child in children {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+fn burst(
+    db: &mut Connection,
+    lock: &File,
+    files: &[Source],
+    number: usize,
+    scheduled: Instant,
+) -> Result<(u64, Vec<u64>)> {
+    let retries = acquire(lock)?;
+    let mut times = Vec::with_capacity(50);
+    for i in 0..50 {
+        let index = (number * 50 + i) % files.len();
+        save(db, index + 1, &files[index], number + 1)?;
+        times.push(scheduled.elapsed().as_micros() as u64);
+    }
+    lock.unlock()?;
+    Ok((retries, times))
 }

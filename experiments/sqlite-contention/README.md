@@ -34,3 +34,13 @@ microseconds p50=1070339 p95=2209020 p99=2382508 max=2430754
 Error: "contention gate failed"
 exit=1
 ```
+
+After adding a per-run writer guard and cleanup on launch failure, a third run sampled 62% CPU load. The same gate failed.
+
+```text
+SQLite 3.55.0 WAL files=209 pieces=4343
+saves=1800 queries=2700 reader_errors=0 mixed_reads=0 retries=126
+microseconds p50=1056151 p95=2226002 p99=2319877 max=2565784
+Error: "contention gate failed"
+exit=1
+```
