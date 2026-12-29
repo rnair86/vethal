@@ -1,0 +1,12 @@
+SQLite 3.55.0 WAL files=209 pieces=4343
+workload=collisions writers=4 raw=target\run-1798488244874366000\saves.csv
+saves_retried=360
+saves=480 queries=36000 reader_errors=0 mixed_reads=0 retries=405
+late_ns p50=414000 p95=747000 p99=3963600 max=7785400
+lock_ns p50=237354800 p95=506780300 p99=566472600 max=780995100
+queue_ns p50=3500 p95=6000 p99=8600 max=9200
+write_ns p50=1672100 p95=22961400 p99=52087700 max=108939300
+commit_ns p50=1091200 p95=43682500 p99=65674600 max=91970800
+total_ns p50=243954900 p95=518066500 p99=577665600 max=783802700
+Error: "contention gate failed"
+exit=1

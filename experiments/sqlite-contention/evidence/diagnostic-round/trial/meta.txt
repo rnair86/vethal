@@ -1,0 +1,10 @@
+label=trial
+mode=normal
+trial_seconds=30
+probe_ready_unix_ns=1798493569256504600
+harness_started_unix_ns=1798493569256531500
+trial_killed=true
+harness_finished_unix_ns=1798493602701978200
+exit_code=1
+probe_stopped_unix_ns=1798493602789656600
+status=complete

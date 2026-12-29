@@ -1,0 +1,5 @@
+"\Processor(_Total)\% Processor Time"
+"\PhysicalDisk(2 D:)\% Disk Time"
+"\PhysicalDisk(2 D:)\Disk Read Bytes/sec"
+"\PhysicalDisk(2 D:)\Disk Write Bytes/sec"
+"\PhysicalDisk(2 D:)\Current Disk Queue Length"

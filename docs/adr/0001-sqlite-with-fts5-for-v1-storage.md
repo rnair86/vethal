@@ -1,7 +1,7 @@
 # ADR-0001: Use SQLite with FTS5 and Trigram Indexing for v1 Storage
 
 ## Status
-Accepted
+Accepted (issue 1 accepted with known risk)
 
 ## Date
 2026-12-26
@@ -33,7 +33,8 @@ Use SQLite (bundled via `rusqlite` 0.41 or newer, SQLite version 3.54 or newer) 
 
 ## Consequences
 - Typical shared saves are 2 ms (p95 17 to 19 ms) with 0 retries; single-file name lookup is 0.3 ms; test binary stays around 2 MB.
-- The workload and limits changed after the original gate failed. The original failures remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8). The revised gate is unproven.
+- Issue 1 is accepted with a known risk. Use the 10-20 ms retry (10 ms plus random 0-10 ms) and SQLite's normal checkpoints; the benchmark's checkpoint-in-parent option remains evidence only. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints. The two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. All original and revised results remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8) and [experiments/sqlite-contention/README.md](../../experiments/sqlite-contention/README.md).
+- Follow-up issue [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on the real storage code. If a save passes the 5 s wait, the agent gets the location with an out-of-date warning, never old code.
 - SQLite `ON DELETE CASCADE` does not propagate to contentless FTS5 tables (`chunks_fts`, `names_fts`), so callers must delete FTS rows explicitly in the same transaction.
 - SQLite 3.54 or newer is required because earlier versions (observed on 3.50.4) do not lower FTS5 BM25 totals when rows are deleted from a `contentless_delete` table, which skews scores and ranking after repeated replacements and removals.
 - All storage contract tests will live apart from `vethal-sqlite`, so the engine can be swapped and re-indexed without data migration if typical searches on real repositories ever exceed 50 ms.
@@ -45,4 +46,4 @@ Use SQLite (bundled via `rusqlite` 0.41 or newer, SQLite version 3.54 or newer) 
 - **Collisions:** Four synchronized writers each save one different file every 5 seconds for 10 minutes (480 saves). Require p99 < 200 ms and max < 2 s, judged separately from everyday.
 - All three run on Windows on D with six readers at 10 queries/s each. Everyday and collisions select across the full corpus using a fixed seed. Require zero reader errors and zero mixed reads for each workload. Measure scheduled due time through commit, including lock waits. Count saves retried and preserve per-save CSVs.
 
-Start with 200 ms plus random 0–100 ms retry. Repeat all three with only the retry changed to 10 ms plus random 0–10 ms if collisions alone fails, or if both everyday and collisions fail due to retried saves. Reader errors, mixed reads or incomplete workloads are independent failures. Stop on any other failure or if the retry-only repeat fails. Issue 4 and Milestone 1.1 stay blocked until all three pass.
+The original gate used 200 ms plus random 0-100 ms retry and failed. The revised runs used the 10-20 ms retry and SQLite's normal checkpoints; the parent passive-checkpoint option is evidence only. Bulk and everyday passed. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints. The two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. Rohit accepted issue 1 with this known risk; no further benchmark runs are planned. Follow-up issue [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on real storage code and covers the 5 s wait behavior: the agent gets the location with an out-of-date warning, never old code.

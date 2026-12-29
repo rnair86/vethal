@@ -116,7 +116,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 
 ### 3.5 Worktrees, Freshness, and File Watching
 - **R21 [Decided]:** Resolve any **Worktree** startup folder or `projectPath` to its **Main Copy** (`git worktree list` first entry, or folder itself if bare), emit project-relative paths, and move `vethal serve`'s current working directory to the data directory at startup so Windows `git worktree remove` is never blocked.
-- **R22 [Decided, Unproven]:** Guard every **Sync Pass** with an OS file lock (never acquired by readers); `sync_index` waits up to 5 s then returns `in_progress`; a watcher encountering a held lock retains pending changes and retries after 200 ms + random 0 to 100 ms jitter.
+- **R22 [Decided, Accepted with known risk]:** Guard every **Sync Pass** with an OS file lock (never acquired by readers); `sync_index` waits up to 5 s then returns `in_progress`; a watcher encountering a held lock retains pending changes and retries after 10 ms + random 0 to 10 ms jitter. Vethal uses SQLite's normal checkpoints; the benchmark's checkpoint-in-parent option remains evidence only. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints. The two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. Follow-up issue [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on the real storage code and requires that if a save passes the 5 s wait, the agent gets the location with an out-of-date warning, never old code.
 - **R23 [Decided, Unproven]:** When a returned file in the **Main Copy** changed on disk since indexing, return `stale: true` with location metadata, omit outdated code, and queue a background refresh; drop deleted files from results.
 - **R24 [Decided, Unproven]:** When a returned file differs in the caller's **Worktree**, return main-copy code and line numbers with `worktree_modified: true` (using content comparison such as `size` + `sha256` or `git diff --name-only`, never `mtime`).
 - **R25 [Decided]:** Run a filesystem watcher (`vethal-watcher`, using `notify`) by default during `vethal serve` (disable with `--no-watch`), indexing incrementally using `size` + `mtime_ns` fast checks confirmed by SHA-256 (`--force` always checks SHA-256). After acquiring the sync lock, read and hash the file again. Skip it if the hash matches the stored one. Never save pieces split from bytes that no longer match the file on disk.
@@ -448,7 +448,8 @@ flowchart LR
 | Returned file differs in caller's **Worktree** | Return main-copy code and line numbers with `worktree_modified: true` (detected via `size` + `sha256` or `git diff --name-only`, never `mtime`) | Decided (checking method unproven) |
 | Returned file deleted on disk | Omit result from reply | Decided |
 | Process killed mid-save | Transaction rolls back; previous version remains intact; next sync repeats work | Decided |
-| Concurrent **Sync Pass** running | `sync_index` waits up to 5 s then returns `in_progress`; watcher retains dirty paths and retries after 200 ms + 0..100 ms random jitter | Decided (untested) |
+| Concurrent **Sync Pass** running | `sync_index` waits up to 5 s then returns `in_progress`; watcher retains dirty paths and retries after 10 ms + 0..10 ms random jitter | Decided (accepted with known risk) |
+| Save passes the 5 s wait | Agent gets the location with an out-of-date warning, never old code | Decided (follow-up [#9](https://github.com/rnair86/vethal/issues/9)) |
 | Corrupted index or schema/splitter mismatch | Acquire OS sync lock, rebuild into new versioned file (`index-v<N>-<seq>.db`); `vethal clean` removes old files later | Decided (unproven) |
 | Data dir missing or on network drive | Fail fast with clear error; never fall back silently | Decided |
 | Disk full | Preserve existing index and return error | Decided |
@@ -505,8 +506,8 @@ flowchart TD
   - **Everyday:** Four writers run for 20 minutes, one file per save, with independently seeded random gaps of 2–8 seconds. Require p99 < 200 ms and max < 2 s.
   - **Collisions:** Four synchronized writers each save one different file every 5 seconds for 10 minutes (480 saves). Require p99 < 200 ms and max < 2 s, judged separately from everyday.
   - All three run on Windows on D with six readers at 10 queries/s each. Everyday and collisions select across the full corpus using a fixed seed. Require zero reader errors and zero mixed reads for each workload. Measure scheduled due time through commit, including lock waits. Count saves retried and preserve per-save CSVs.
-- **Done Check:** All three workloads meet their separate limits. Start with 200 ms plus random 0–100 ms retry. Repeat all three with only the retry changed to 10 ms plus random 0–10 ms if collisions alone fails, or if both everyday and collisions fail due to retried saves. Reader errors, mixed reads or incomplete workloads are independent failures. Stop on any other failure or if the retry-only repeat fails. Issue 4 and Milestone 1.1 stay blocked until all three pass.
-- The workload and limits changed after the original gate failed. The original failures remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8). The revised gate is unproven.
+- **Decision (accepted with known risk):** Issue 1 is accepted. Use the 10-20 ms retry (10 ms plus random 0-10 ms) and SQLite's normal checkpoints; the checkpoint-in-parent benchmark option remains evidence only. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints. The two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. All results remain recorded in [PR #8](https://github.com/rnair86/vethal/pull/8) and [experiments/sqlite-contention/README.md](../experiments/sqlite-contention/README.md). No further benchmark runs are planned.
+- **Follow-up:** Issue [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on the real storage code and covers the 5 s wait behavior: the agent gets the location with an out-of-date warning, never old code.
 - **Out of Scope:** Production crate setup, tree-sitter parsing, MCP server.
 
 ---
@@ -617,7 +618,7 @@ Phase 2 completes language coverage, real-time watching, filters, maintenance co
 - **Depends On:** Milestone 1.6 (parallel-safe with Milestone 2.1)
 - **Pre-Milestone Decisions to Finalize:** Exact `worktree_modified` check implementation (`size` + `sha256` vs `git diff --name-only`) and latency verification against the 5 ms goal; allowed `chunk_kind` enum list; full watcher/doctor/clean test matrix.
 - **Deliverables:**
-  - `vethal-watcher` crate: `notify` watcher with debounce and busy-lock retry (200 ms + 0..100 ms jitter); `--no-watch` flag.
+  - `vethal-watcher` crate: `notify` watcher with debounce and busy-lock retry (10 ms + 0..10 ms jitter); `--no-watch` flag.
   - Full `stale` background refresh queue and `worktree_modified` detection (including tracking caller worktree root per `projectPath`).
   - Optional `language` and `kind` filters in `Scope` with clear error listing allowed values.
   - `vethal add <folder>`, `list_projects` MCP tool, project authorization enforcement, and on-demand sync for non-current projects.
@@ -669,7 +670,7 @@ Everything in Phase 3 is **proposed** unless marked decided, and begins only aft
 | Risk | Severity | Mitigation |
 |---|---|---|
 | Word-search-only v1 does not save agents tokens | High | Run exploratory Rust agent trial at Milestone 1.6 before building 4 more languages and watcher; validate again at Milestone 2.3 |
-| SQLite write contention spikes under concurrent agent saves | High | Require all three Phase 0 workloads to pass before Issue 4 or Milestone 1.1. Bulk max < 5 s. Everyday and collisions each p99 < 200 ms and max < 2 s. Zero reader errors or mixed reads in each; prohibit inline re-indexing during search |
+| SQLite write contention spikes under concurrent agent saves | High | Accepted known risk for issue 1: use 10-20 ms retry and SQLite's normal checkpoints. Collisions with the short retry passed 2 of 3 runs with normal checkpoints and 3 of 4 runs with parent checkpoints; two failures (p99 498 ms, and p99 2,753 ms with a 5.6 s save) are unexplained. Follow-up [#9](https://github.com/rnair86/vethal/issues/9) repeats the collision test on real storage code and requires an out-of-date warning, never old code, if a save passes the 5 s wait |
 | Agents misled by stale or worktree-modified code | High | Ship minimal `stale` and `worktree_modified` warnings in Milestone 1.5; test edited-worktree tasks in Milestone 1.6; add worktree overlay later if harm is observed |
 | Benchmark overfitting on original 40 questions | Medium | Treat 40 questions as regression-only; gate Milestone 1.4 on 24 new questions (>= 11/12 code-word subset) + fresh named-code set |
 | Plaintext code in SQLite + narrow secret skip list | Medium | Enforce local-only data dir, document as private data, expand secret skip patterns before Milestone 1.3 |
