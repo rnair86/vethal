@@ -18,7 +18,7 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let env_data_dir = std::env::var("VETHAL_DATA_DIR").ok();
+    let env_data_dir = std::env::var_os("VETHAL_DATA_DIR");
 
     match resolve_data_dir(cli.data_dir.as_deref(), env_data_dir.as_deref()) {
         Ok(_) => ExitCode::SUCCESS,

@@ -1,5 +1,6 @@
 //! Data directory resolution and validation.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -14,6 +15,8 @@ pub enum DataDirError {
     NotDirectory(PathBuf),
     /// The chosen path is a UNC path or is on a network drive.
     NetworkDrive(PathBuf),
+    /// The chosen path uses unsupported device-path syntax.
+    Unsupported(PathBuf),
     /// The OS did not provide a per-user local data directory.
     OsDataDirUnavailable,
     /// The filesystem could not be accessed or the directory created.
@@ -42,6 +45,9 @@ impl fmt::Display for DataDirError {
                     "data directory cannot be on a network drive: {}",
                     path.display()
                 )
+            }
+            Self::Unsupported(path) => {
+                write!(f, "unsupported data directory path: {}", path.display())
             }
             Self::OsDataDirUnavailable => {
                 f.write_str("could not determine the OS local data directory")
@@ -73,7 +79,7 @@ impl std::error::Error for DataDirError {
 /// network path fails without falling back to another source.
 pub fn resolve_data_dir(
     cli_arg: Option<&Path>,
-    env_var: Option<&str>,
+    env_var: Option<&OsStr>,
 ) -> Result<PathBuf, DataDirError> {
     let default_local_data_dir = dirs::data_local_dir();
     resolve_data_dir_with(
@@ -86,7 +92,7 @@ pub fn resolve_data_dir(
 
 fn resolve_data_dir_with(
     cli_arg: Option<&Path>,
-    env_var: Option<&str>,
+    env_var: Option<&OsStr>,
     default_local_data_dir: Option<&Path>,
     is_remote_drive: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, DataDirError> {
@@ -99,25 +105,16 @@ fn resolve_data_dir_with(
         (base.join("vethal"), false)
     };
 
-    if is_unc_path(&selected) {
-        return Err(DataDirError::NetworkDrive(selected));
-    }
+    validate_path_syntax(&selected)?;
 
     let path = absolutize(&selected)?;
 
-    if is_unc_path(&path) || is_remote_drive(&path) {
-        return Err(DataDirError::NetworkDrive(path));
-    }
+    validate_local_path(&path, is_remote_drive)?;
 
     if explicit {
-        return validate_existing_dir(path);
-    }
-
-    match fs::metadata(&path) {
-        Ok(metadata) if metadata.is_dir() => Ok(path),
-        Ok(_) => Err(DataDirError::NotDirectory(path)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => create_default_dir(path),
-        Err(source) => Err(DataDirError::Io { path, source }),
+        validate_existing_dir(path, is_remote_drive)
+    } else {
+        resolve_default_dir(path, is_remote_drive)
     }
 }
 
@@ -128,45 +125,165 @@ fn absolutize(path: &Path) -> Result<PathBuf, DataDirError> {
     })
 }
 
-fn validate_existing_dir(path: PathBuf) -> Result<PathBuf, DataDirError> {
-    match fs::metadata(&path) {
-        Ok(metadata) if metadata.is_dir() => Ok(path),
-        Ok(_) => Err(DataDirError::NotDirectory(path)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(DataDirError::Missing(path)),
-        Err(source) => Err(DataDirError::Io { path, source }),
+fn validate_path_syntax(path: &Path) -> Result<(), DataDirError> {
+    match classify_path(path) {
+        PathClass::Local => Ok(()),
+        PathClass::Unc => Err(DataDirError::NetworkDrive(path.to_path_buf())),
+        PathClass::Device => Err(DataDirError::Unsupported(path.to_path_buf())),
     }
 }
 
-fn create_default_dir(path: PathBuf) -> Result<PathBuf, DataDirError> {
+fn validate_local_path(
+    path: &Path,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<(), DataDirError> {
+    validate_path_syntax(path)?;
+    if is_remote_drive(path) {
+        return Err(DataDirError::NetworkDrive(path.to_path_buf()));
+    }
+    Ok(())
+}
+
+fn validate_resolved_target(
+    resolved: &Path,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<(), DataDirError> {
+    validate_local_path(resolved, is_remote_drive)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathClass {
+    Local,
+    Unc,
+    Device,
+}
+
+fn classify_path(path: &Path) -> PathClass {
+    let text = path.to_string_lossy().replace('/', "\\");
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .as_bytes()
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"UNC\\"))
+        {
+            return PathClass::Unc;
+        }
+        if is_verbatim_drive_path(rest) {
+            return PathClass::Local;
+        }
+        return PathClass::Device;
+    }
+    if text.starts_with(r"\\.\") {
+        return PathClass::Device;
+    }
+    if text.starts_with(r"\\") {
+        return PathClass::Unc;
+    }
+    PathClass::Local
+}
+
+fn is_verbatim_drive_path(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\'
+}
+
+fn canonicalize_existing(path: &Path) -> Result<PathBuf, DataDirError> {
+    match fs::canonicalize(path) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(DataDirError::Missing(path.to_path_buf()))
+        }
+        Err(source) => Err(DataDirError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+fn validate_existing_dir(
+    path: PathBuf,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, DataDirError> {
+    let resolved = canonicalize_existing(&path)?;
+    validate_resolved_target(&resolved, is_remote_drive)?;
+    let metadata = fs::metadata(&resolved).map_err(|source| DataDirError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    if !metadata.is_dir() {
+        return Err(DataDirError::NotDirectory(path));
+    }
+    Ok(path)
+}
+
+fn resolve_default_dir(
+    path: PathBuf,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, DataDirError> {
     let Some(parent) = path.parent() else {
         return Err(DataDirError::Missing(path));
     };
-    if !parent.is_dir() {
-        return Err(DataDirError::Missing(path));
+    let resolved_parent = match fs::canonicalize(parent) {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(DataDirError::Missing(path));
+        }
+        Err(source) => {
+            return Err(DataDirError::Io {
+                path: parent.to_path_buf(),
+                source,
+            });
+        }
+    };
+    validate_resolved_target(&resolved_parent, is_remote_drive)?;
+    match fs::metadata(&resolved_parent) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(DataDirError::Missing(path)),
+        Err(source) => {
+            return Err(DataDirError::Io {
+                path: parent.to_path_buf(),
+                source,
+            });
+        }
     }
 
-    match fs::create_dir(&path) {
-        Ok(()) => Ok(path),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if path.is_dir() {
+    match fs::symlink_metadata(&path) {
+        Ok(_) => {
+            let resolved = canonicalize_existing(&path)?;
+            validate_resolved_target(&resolved, is_remote_drive)?;
+            let metadata = fs::metadata(&resolved).map_err(|source| DataDirError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            if metadata.is_dir() {
                 Ok(path)
             } else {
                 Err(DataDirError::NotDirectory(path))
             }
         }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            create_default_dir(path, &resolved_parent)
+        }
         Err(source) => Err(DataDirError::Io { path, source }),
     }
 }
 
-fn is_unc_path(path: &Path) -> bool {
-    let text = path.to_string_lossy().replace('/', "\\");
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        return rest
-            .as_bytes()
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"UNC\\"));
+fn create_default_dir(path: PathBuf, resolved_parent: &Path) -> Result<PathBuf, DataDirError> {
+    let default_dir = resolved_parent.join("vethal");
+    match fs::create_dir(&default_dir) {
+        Ok(()) => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if default_dir.is_dir() {
+                Ok(path)
+            } else {
+                Err(DataDirError::NotDirectory(path))
+            }
+        }
+        Err(source) => Err(DataDirError::Io {
+            path: default_dir,
+            source,
+        }),
     }
-    text.starts_with(r"\\")
 }
 
 #[cfg(windows)]
@@ -244,8 +361,8 @@ mod tests {
         std::path::absolute(path).expect("test directory path is absolute")
     }
 
-    fn env_str(path: &Path) -> &str {
-        path.to_str().expect("test path is UTF-8")
+    fn env_os(path: &Path) -> &OsStr {
+        path.as_os_str()
     }
 
     fn relative_path(from: &Path, to: &Path) -> PathBuf {
@@ -277,7 +394,7 @@ mod tests {
 
         let resolved = resolve_data_dir_with(
             Some(cli.path()),
-            Some(env_str(env.path())),
+            Some(env_os(env.path())),
             Some(default.path()),
             &|_| false,
         )
@@ -294,7 +411,7 @@ mod tests {
 
         let resolved = resolve_data_dir_with(
             None,
-            Some(env_str(env.path())),
+            Some(env_os(env.path())),
             Some(default.path()),
             &|_| false,
         )
@@ -321,8 +438,9 @@ mod tests {
         let base = TestDir::new("default-empty-env");
         let expected = base.path().join("vethal");
 
-        let resolved = resolve_data_dir_with(None, Some(""), Some(base.path()), &|_| false)
-            .expect("create default data directory");
+        let resolved =
+            resolve_data_dir_with(None, Some(OsStr::new("")), Some(base.path()), &|_| false)
+                .expect("create default data directory");
 
         assert_eq!(resolved, expected);
         assert!(expected.is_dir());
@@ -382,7 +500,7 @@ mod tests {
 
         let error = resolve_data_dir_with(
             Some(&missing),
-            Some(env_str(env.path())),
+            Some(env_os(env.path())),
             Some(default.path()),
             &|_| false,
         )
@@ -399,7 +517,7 @@ mod tests {
         let default = TestDir::new("missing-env-default");
 
         let error =
-            resolve_data_dir_with(None, Some(env_str(&missing)), Some(default.path()), &|_| {
+            resolve_data_dir_with(None, Some(env_os(&missing)), Some(default.path()), &|_| {
                 false
             })
             .expect_err("missing VETHAL_DATA_DIR must not fall back");
@@ -443,7 +561,7 @@ mod tests {
         let cwd = std::env::current_dir().expect("current directory");
         let relative = relative_path(&cwd, &data);
 
-        let resolved = resolve_data_dir_with(None, Some(env_str(&relative)), None, &|_| false)
+        let resolved = resolve_data_dir_with(None, Some(env_os(&relative)), None, &|_| false)
             .expect("resolve relative VETHAL_DATA_DIR");
 
         assert!(resolved.is_absolute());
@@ -464,6 +582,114 @@ mod tests {
 
             assert!(matches!(error, DataDirError::NetworkDrive(rejected) if rejected == path));
         }
+    }
+
+    #[test]
+    fn device_path_syntax_is_rejected_as_unsupported() {
+        let device_paths = [
+            Path::new(r"\\.\C:\vethal"),
+            Path::new(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\vethal"),
+            Path::new(r"\\?\GLOBALROOT\Device\HarddiskVolume1\vethal"),
+        ];
+
+        for path in device_paths {
+            let error = resolve_data_dir_with(Some(path), None, None, &|_| false)
+                .expect_err("device path syntax must be rejected");
+
+            assert!(matches!(error, DataDirError::Unsupported(rejected) if rejected == path));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explicit_symlink_to_remote_target_is_rejected() {
+        let base = TestDir::new("symlink-remote");
+        let target = base.path().join("target");
+        let link = base.path().join("link");
+        fs::create_dir(&target).expect("create target directory");
+        std::os::windows::fs::symlink_dir(&target, &link).expect("create directory symlink");
+        let resolved_target = fs::canonicalize(&target).expect("canonical target path");
+        let probe = |path: &Path| path == resolved_target;
+
+        let error = resolve_data_dir_with(Some(&link), None, None, &probe)
+            .expect_err("symlink to remote target must be rejected");
+
+        assert!(matches!(error, DataDirError::NetworkDrive(path) if path == resolved_target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explicit_symlink_to_local_target_is_accepted() {
+        let base = TestDir::new("symlink-local");
+        let target = base.path().join("target");
+        let link = base.path().join("link");
+        fs::create_dir(&target).expect("create target directory");
+        std::os::windows::fs::symlink_dir(&target, &link).expect("create directory symlink");
+
+        let resolved = resolve_data_dir_with(Some(&link), None, None, &|_| false)
+            .expect("symlink to local target is accepted");
+
+        assert_eq!(resolved.as_path(), link.as_path());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_parent_symlink_to_remote_target_is_rejected_before_creation() {
+        let base = TestDir::new("default-parent-symlink-remote");
+        let real_parent = base.path().join("real-parent");
+        let linked_parent = base.path().join("linked-parent");
+        fs::create_dir(&real_parent).expect("create real parent directory");
+        std::os::windows::fs::symlink_dir(&real_parent, &linked_parent)
+            .expect("create parent directory symlink");
+        let resolved_parent = fs::canonicalize(&real_parent).expect("canonical parent path");
+        let probe = |path: &Path| path == resolved_parent;
+
+        let error = resolve_data_dir_with(None, None, Some(&linked_parent), &probe)
+            .expect_err("default parent symlink to remote target must be rejected");
+
+        assert!(matches!(error, DataDirError::NetworkDrive(path) if path == resolved_parent));
+        assert!(!real_parent.join("vethal").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_existing_symlink_to_remote_target_is_rejected() {
+        let base = TestDir::new("default-existing-symlink-remote");
+        let target = base.path().join("target");
+        let linked_default = base.path().join("vethal");
+        fs::create_dir(&target).expect("create target directory");
+        std::os::windows::fs::symlink_dir(&target, &linked_default)
+            .expect("create default directory symlink");
+        let resolved_target = fs::canonicalize(&target).expect("canonical target path");
+        let probe = |path: &Path| path == resolved_target;
+
+        let error = resolve_data_dir_with(None, None, Some(base.path()), &probe)
+            .expect_err("existing default symlink to remote target must be rejected");
+
+        assert!(matches!(error, DataDirError::NetworkDrive(path) if path == resolved_target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn non_unicode_env_value_is_not_dropped() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        let base = TestDir::new("non-unicode-env");
+        let invalid = OsString::from_wide(&[0xD800]);
+        let expected =
+            std::path::absolute(PathBuf::from(&invalid)).expect("absolute invalid env path");
+
+        let result =
+            resolve_data_dir_with(None, Some(invalid.as_os_str()), Some(base.path()), &|_| {
+                false
+            });
+
+        assert!(
+            matches!(&result, Err(DataDirError::Missing(path)) if path == &expected),
+            "non-Unicode env must be treated as an explicit missing path: {result:?}"
+        );
+        assert!(!base.path().join("vethal").exists());
     }
 
     #[test]
@@ -511,6 +737,10 @@ mod tests {
         assert_eq!(
             DataDirError::NetworkDrive(path.to_path_buf()).to_string(),
             "data directory cannot be on a network drive: vethal-data"
+        );
+        assert_eq!(
+            DataDirError::Unsupported(path.to_path_buf()).to_string(),
+            "unsupported data directory path: vethal-data"
         );
         assert_eq!(
             DataDirError::OsDataDirUnavailable.to_string(),

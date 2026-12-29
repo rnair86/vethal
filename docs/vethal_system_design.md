@@ -252,7 +252,7 @@ Multi-process benchmarks on a local Windows data drive under normal and 24-threa
 ### 5.2 Data Directory and Project Key (Decided)
 
 1. Resolution order: `--data-dir` -> `VETHAL_DATA_DIR` -> OS per-user local data directory (for example `%LOCALAPPDATA%\vethal` on Windows).
-2. If the selected directory does not exist or resides on a network drive, Vethal exits with a clear error and never falls back silently.
+2. If the selected directory does not exist or resides on a network drive, Vethal exits with a clear error and never falls back silently; only the OS per-user default folder may be created when its parent exists on a local drive.
 3. **Project Key canonicalization (Proposed):** Before hashing the **Main Copy** path on Windows, resolve junctions/symlinks, strip extended-length `\\?\` prefixes, normalize separators to `/`, and lowercase the path so differing path spellings never split an **Index**.
 4. **Index path:** `<data-dir>/<project-key>/index-v1.db` (or `index-v<N>-<seq>.db` after corruption recovery).
 

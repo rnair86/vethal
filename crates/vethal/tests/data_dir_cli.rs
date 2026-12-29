@@ -135,6 +135,22 @@ fn unc_data_dir_is_rejected() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn device_data_dir_is_reported_as_unsupported() {
+    let env_dir = TestDir::new("device");
+
+    let output = run(vethal()
+        .arg("--data-dir")
+        .arg(r"\\.\C:\vethal")
+        .env("VETHAL_DATA_DIR", env_dir.path()));
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unsupported"), "stderr: {stderr}");
+    assert!(!stderr.contains("network drive"), "stderr: {stderr}");
+}
+
 #[test]
 fn relative_data_dir_flag_is_accepted() {
     let base = TestDir::new("relative");
