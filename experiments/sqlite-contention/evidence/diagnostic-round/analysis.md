@@ -15,7 +15,7 @@ All timestamps below use the shared UTC clock: `epoch_unix_ms` from each console
 | 3 | normal checkpoints | 18:14:21-18:24:24 | 480 | 2 | 137.949 | 213.524 | Pass |
 | 4 | parent passive checkpoints | 18:24:26-18:34:29 | 480 | 0 | 127.082 | 178.598 | Pass |
 
-Every gate limit was met: p99 under 200 ms, max under 2,000 ms, zero reader errors and zero mixed reads. These are diagnostic runs; issue 4 and milestone 1.1 remain on hold.
+Every gate limit was met: p99 under 200 ms, max under 2,000 ms, zero reader errors and zero mixed reads. These are diagnostic runs; Issue 1 is accepted with a known risk (follow-up #9).
 
 ## Collisions with a save over 200 ms
 
@@ -41,6 +41,6 @@ Probe cycles in each 600 s test window: 2,400. "Slow-save windows" are the slow-
 | 3 | 1 / 2,400 (0.04%) | 0 | 0 | 24.975 | one cycle at +231.5 s | 0 | 1 (0.04%) | `sqlite-contention` (558 of 600) |
 | 4 | 9 / 2,400 (0.38%) | 1 | 1 | 106.295 | 9 cycles clustered +249.7 to +260.4 s | 0 | 9 (0.38%) | `sqlite-contention` (505 of 600; `MsMpEng` 32, `other` 24) |
 
-Probe normal distributions (test window): total p50 0.915-0.985 ms, p95 1.276-1.414 ms, p99 1.904-5.234 ms across runs; write p99 0.063-0.093 ms; flush p99 1.845-19.428 ms. All slow-probe episodes occurred outside slow-save windows and mostly in the two parent-checkpoint runs (33 of 35 slow cycles), where there were zero saves over 200 ms. During the run-2 slow episode, `sqlite-contention` was the top-I/O program in all 25 overlapping sample matches; in run 4 it was top in 8 of 9, with `System` top in one. In run 1, `BackgroundDownload` dominated I/O for three quarters of the whole run, including both slow saves, yet the probe was slow only once (at +315.6 s, where `BackgroundDownload` was also top I/O).
+Probe normal distributions (test window): total p50 0.915-0.985 ms, p95 1.276-1.414 ms, p99 1.904-19.481 ms across runs; write p99 0.063-0.093 ms; flush p99 1.845-19.428 ms. All slow-probe episodes occurred outside slow-save windows and mostly in the two parent-checkpoint runs (33 of 35 slow cycles), where there were zero saves over 200 ms. During the run-2 slow episode, `sqlite-contention` was the top-I/O program in all 25 overlapping sample matches; in run 4 it was top in 8 of 9, with `System` top in one. In run 1, `BackgroundDownload` dominated I/O for three quarters of the whole run, including both slow saves, yet the probe was slow only once (at +315.6 s, where `BackgroundDownload` was also top I/O).
 
 **Unproven.** These four runs show no coincidence between probe slowness and saves over 200 ms; the probe and the save path can stall or run slowly at different times. The probe measures one synchronous 4 KB overwrite/flush every 250 ms on D, not every disk operation, and these runs cannot isolate SQLite or drive-cache behaviour. Run 1 was separate from runs 2-4 and had a different background I/O mix (`BackgroundDownload`), so cross-run comparisons are only descriptive.
