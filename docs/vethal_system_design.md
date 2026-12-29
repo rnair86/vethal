@@ -96,7 +96,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 ### 3.2 Indexing, Splitting, and Token Estimation
 - **R6 [Decided]:** Walk files respecting `.gitignore`, skipping nested Git worktrees (`.git` file pointing to `.git/worktrees/`), preserving submodules (`.git/modules/`), and applying **Skip Rules** (secrets, lockfiles, minified files, binaries with null bytes in first 8 KB, files > 512 KB).
 - **R7 [Decided]:** Split Rust source files via `tree-sitter` according to the canonical splitting rules (49 fixture files, 221 expected pieces total), including re-parsing code inside Rust macro blocks (such as `cfg_net! { ... }`), **Shortened Containers** (`{ ... }`), attached docs/attributes with `def_line`, splitting over 200 lines / 7,000 bytes, and fallback 80-line / 15-overlap windows for syntax errors or unsupported files.
-- **R8 [Decided]:** Split C#, TypeScript, Python, and Go files to pass all 221 fixture pieces across all five languages.
+- **R8 [Decided]:** Split C#, TypeScript, Python, and Go files to pass all 221 fixture pieces across all five languages. Also split `.tsx`, `.js`, `.jsx`, and the script section of `.svelte` files (Section 6.2) **[Decided, Unproven]**; these need new fixtures beyond the 221 pieces.
 - **R9 [Decided]:** Estimate tokens using `bytes / 3.5` for general files and `bytes / 3` for Go files.
 - **R10 [Decided]:** Normalize **Symbol Names** to `Type::member` (NFC-normalized, no namespace/module prefix), extract **Symbol Tail**, and tokenize search text with whole names plus split identifier parts, relative paths, and trait names.
 - **R11 [Decided]:** Store normalized code bodies (BOM stripped, `\n` line endings, shortened containers) in `chunk_bodies` so queries read metadata and code in a single SQL statement.
@@ -217,7 +217,7 @@ pub trait IndexStore: Send + Sync {
 | MCP Server | `rmcp` (`stdio` transport) | Strict `stdout` protocol separation |
 | SQLite | `rusqlite` 0.41+ (bundled SQLite >= 3.54) | Needs `contentless_delete=1` FTS5 support; earlier SQLite versions do not lower FTS5 BM25 totals when rows are deleted from `contentless_delete` tables |
 | File Walking | `ignore` | Respects `.gitignore` |
-| Parsing | `tree-sitter` + 5 language grammars | Rust, C#, TypeScript, Python, Go |
+| Parsing | `tree-sitter` + 5 language grammars | Rust, C#, TypeScript, Python, Go. `tree-sitter-typescript` also includes the TSX grammar, planned for `.tsx`, `.js`, and `.jsx` (unproven); no Svelte grammar is needed |
 | Watching | `notify` | The Windows calls it uses did not block `git worktree remove` in a test; `notify` itself is untested |
 | Hashing | `sha2` | File content and project-key hashing |
 
@@ -362,6 +362,8 @@ In addition to `.gitignore` and nested Git worktrees:
 
 The canonical behavioral specification for code splitting is the 49-file, 221-piece fixture suite (if prose and fixtures disagree, the fixtures win):
 - **Supported languages (v1):** Rust, C#, TypeScript, Python, Go. All other text files use 80-line windows with 15 lines of overlap.
+- **TSX and JavaScript (Decided, Unproven):** Split `.tsx`, `.js`, and `.jsx` files with the TSX grammar from `tree-sitter-typescript`. How well it reads plain `.js` is untested.
+- **Svelte (Decided, Unproven):** Find each `<script>` section in a `.svelte` file and split it with the TypeScript grammar, keeping line numbers from the original file. Cover the rest of the file (markup and styles) with 80-line windows.
 - **Symbol naming:** Normalize to `Type::member` across all languages without module or namespace prefixes.
 - **Shortened Containers:** Classes, structs, traits, and similar containers receive their own **Piece** with member bodies collapsed to `{ ... }`.
 - **Metadata & line boundaries:** Attached doc comments, attributes, and decorators belong to the **Piece**; `def_line` marks the definition line itself.
@@ -484,7 +486,7 @@ flowchart TD
     M13 --> M14["M1.4: Tiered Search, Ranking & Budget"]
     M14 --> M15["M1.5: MCP Server, CWD Move & Minimal Freshness"]
     M15 --> M16["M1.6: Exploratory Real-Agent Trial (Rust)"]
-    M16 --> M21["Phase 2 / M2.1: C#, TS, Python & Go Splitters"]
+    M16 --> M21["Phase 2 / M2.1: C#, TS/JS, Python, Go & Svelte Splitters"]
     M16 --> M22["M2.2: Watcher, Full Freshness, Filters, CLI & Multi-Project"]
     M21 --> M23["M2.3: Full v1 Real-Agent Validation Trial"]
     M22 --> M23
@@ -601,16 +603,18 @@ Phase 1 delivers a complete, usable Rust-only Vethal MCP server to test real-age
 
 Phase 2 completes language coverage, real-time watching, filters, maintenance commands, and multi-project support, then validates v1 against fixed pass marks. Milestones 2.1 and 2.2 are parallel-safe once Milestone 1.6 completes.
 
-#### Milestone 2.1: Remaining Four Language Splitters (C#, TypeScript, Python, Go)
-- **Objective:** Add full `tree-sitter` splitting support for C#, TypeScript, Python, and Go (with `bytes / 3` token estimation).
+#### Milestone 2.1: Remaining Language Splitters (C#, TypeScript, Python, Go, plus TSX, JavaScript, and Svelte Scripts)
+- **Objective:** Add full `tree-sitter` splitting support for C#, TypeScript, Python, and Go (with `bytes / 3` token estimation for Go), plus `.tsx`, `.js`, `.jsx`, and the script section of `.svelte` files.
 - **Requirements Covered:** R8, R9 (Go)
 - **Depends On:** Milestone 1.6 (parallel-safe with Milestone 2.2)
 - **Pre-Milestone Decisions to Finalize:** Regenerate Go fixture token counts using `bytes / 3`.
 - **Deliverables:**
   - `tree-sitter` splitters for C#, TypeScript, Python, and Go conforming to canonical `Type::member`, shortened container, and size-split rules.
+  - `.tsx`, `.js`, and `.jsx` splitting with the TSX grammar, and `.svelte` script splitting with the TypeScript grammar (Section 6.2).
+  - New fixtures for `.tsx`, `.js`, `.jsx`, and `.svelte`, including Svelte line numbers. These are not part of the existing 49 files and 221 pieces.
   - Go token estimator set to `bytes / 3`.
-- **Done Check:** All 221 expected pieces across all 49 fixture files pass `cargo test`.
-- **Out of Scope:** Additional languages beyond the v1 five (covered by 80-line fallback windows).
+- **Done Check:** All 221 expected pieces across all 49 existing fixture files, plus all new TSX, JavaScript, and Svelte fixtures, pass `cargo test`.
+- **Out of Scope:** Vue (`.vue`) and other languages not listed above (covered by 80-line fallback windows), and linking Svelte markup to the script functions it calls.
 
 #### Milestone 2.2: Watcher, Full Freshness, Filters, CLI Maintenance, and Multi-Project Search
 - **Objective:** Complete v1 operational capabilities: live file watching with lock retry jitter, full stale/worktree checks, `language`/`kind` search filters, `doctor`/`clean` CLI, and opted-in multi-project search.
@@ -700,7 +704,7 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 | SQLite everyday contention | p99 < 200 ms, max < 2 s and zero reader errors/mixed reads | Milestone 0.1 |
 | SQLite synchronized collisions | p99 < 200 ms, max < 2 s and zero reader errors/mixed reads | Milestone 0.1 |
 | Storage contract promises | All engine-agnostic contract tests pass on Windows, including killed writer and two-process corruption recovery | Milestone 1.1 |
-| Splitting accuracy | 100% of Rust fixtures (M1.2); all 221 expected pieces across 49 fixture files (M2.1) | Milestones 1.2, 2.1 |
+| Splitting accuracy | 100% of Rust fixtures (M1.2); all 221 expected pieces across 49 existing fixture files, plus the new TSX, JavaScript, and Svelte fixtures (M2.1) | Milestones 1.2, 2.1 |
 | Search quality | >= 22/40 and 13/13 names (old regression) + >= 11/12 code-word subset on 24 new questions + fresh named-code set | Milestone 1.4 |
 | Real-project latency | Typical name search < 5 ms, single-file save < 20 ms on `rust-analyzer` (local data drive) | Milestone 1.4 |
 | Worktree & multi-project safety | Relative paths, nested worktrees skipped, submodules kept, `git worktree remove` works during active sync, unregistered `projectPath` rejected | Milestones 1.3, 1.5, 2.2 |
@@ -714,3 +718,4 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 - **2026-12-28:** Split the workspace into five crates: added `vethal-watcher` and `vethal-mcp`.
 - **2026-12-28:** Added a file check after acquiring the sync lock (R25).
 - **2026-12-28:** Added changed-piece saving (Section 5.4) and raised bundled SQLite to 3.54 or newer (via `rusqlite` 0.41 or newer) so FTS5 BM25 totals stay correct after deletes.
+- **2026-12-29:** Added `.tsx`, `.js`, `.jsx`, and `.svelte` script splitting to Milestone 2.1 (decided, untested).
