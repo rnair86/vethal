@@ -4,3 +4,6 @@ private/
 
 # Local worktrees
 .worktrees/
+
+# Cargo build output
+/target/
