@@ -119,7 +119,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 - **R22 [Decided, Unproven]:** Guard every **Sync Pass** with an OS file lock (never acquired by readers); `sync_index` waits up to 5 s then returns `in_progress`; a watcher encountering a held lock retains pending changes and retries after 200 ms + random 0 to 100 ms jitter.
 - **R23 [Decided, Unproven]:** When a returned file in the **Main Copy** changed on disk since indexing, return `stale: true` with location metadata, omit outdated code, and queue a background refresh; drop deleted files from results.
 - **R24 [Decided, Unproven]:** When a returned file differs in the caller's **Worktree**, return main-copy code and line numbers with `worktree_modified: true` (using content comparison such as `size` + `sha256` or `git diff --name-only`, never `mtime`).
-- **R25 [Decided]:** Run a filesystem watcher (`vethal-watcher`, using `notify`) by default during `vethal serve` (disable with `--no-watch`), indexing incrementally using `size` + `mtime_ns` fast checks confirmed by SHA-256 (`--force` always checks SHA-256).
+- **R25 [Decided]:** Run a filesystem watcher (`vethal-watcher`, using `notify`) by default during `vethal serve` (disable with `--no-watch`), indexing incrementally using `size` + `mtime_ns` fast checks confirmed by SHA-256 (`--force` always checks SHA-256). After acquiring the sync lock, read and hash the file again. Skip it if the hash matches the stored one. Never save pieces split from bytes that no longer match the file on disk.
 
 ### 3.6 Validation and Post-v1 Extensibility
 - **R26 [Decided]:** Validate contention (Phase 0), search quality (old 40-question regression + 24 new questions + fresh named-code set), real-project speed (`rust-analyzer`), and real-agent token/accuracy impact (Milestones 1.6 and 2.3).
@@ -533,7 +533,7 @@ Phase 1 delivers a complete, usable Rust-only Vethal MCP server to test real-age
 - **Deliverables:**
   - `git worktree list` main-copy resolver with bare-repo fallback.
   - Pre-descent `.git/worktrees/` skip check (preserving `.git/modules/` submodules) + `.gitignore` + secret/noise/size/binary skip rules with recorded skip reasons.
-  - Incremental sync (`size` + `mtime_ns` fast check, SHA-256 confirm, `--force` full hash) under an OS file lock.
+  - Incremental sync (`size` + `mtime_ns` fast check, SHA-256 confirm, `--force` full hash) under an OS file lock. Re-read and hash each file after acquiring the lock, and skip files another process has already saved.
   - `vethal sync [--force] [--data-dir <dir>]` command.
 - **Done Check:** Syncing a Rust repository populates the index; a second `vethal sync` on an unchanged repository updates 0 files; nested worktrees add 0 duplicates; submodules remain indexed; secret/binary/oversized files are excluded and report skip reasons.
 - **Out of Scope:** Filesystem watcher, MCP server, search queries.
@@ -696,3 +696,4 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 
 - **2026-12-27:** Created initial public-facing system design document, domain glossary (`GLOSSARY.md`), and six core ADRs (`docs/adr/0001` through `0006`) distilled from stress-test and design-review decisions, structured into Phases 0 through 3 for downstream ticket slicing.
 - **2026-12-28:** Split the workspace into five crates: added `vethal-watcher` and `vethal-mcp`.
+- **2026-12-28:** Added a file check after acquiring the sync lock (R25).
