@@ -200,20 +200,27 @@ fn canonicalize_existing(path: &Path) -> Result<PathBuf, DataDirError> {
     }
 }
 
+fn resolve_existing_dir(
+    path: &Path,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, DataDirError> {
+    let resolved = canonicalize_existing(path)?;
+    validate_resolved_target(&resolved, is_remote_drive)?;
+    let metadata = fs::metadata(&resolved).map_err(|source| DataDirError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !metadata.is_dir() {
+        return Err(DataDirError::NotDirectory(path.to_path_buf()));
+    }
+    Ok(resolved)
+}
+
 fn validate_existing_dir(
     path: PathBuf,
     is_remote_drive: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, DataDirError> {
-    let resolved = canonicalize_existing(&path)?;
-    validate_resolved_target(&resolved, is_remote_drive)?;
-    let metadata = fs::metadata(&resolved).map_err(|source| DataDirError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    if !metadata.is_dir() {
-        return Err(DataDirError::NotDirectory(path));
-    }
-    Ok(path)
+    resolve_existing_dir(&path, is_remote_drive)
 }
 
 fn resolve_default_dir(
@@ -248,36 +255,23 @@ fn resolve_default_dir(
     }
 
     match fs::symlink_metadata(&path) {
-        Ok(_) => {
-            let resolved = canonicalize_existing(&path)?;
-            validate_resolved_target(&resolved, is_remote_drive)?;
-            let metadata = fs::metadata(&resolved).map_err(|source| DataDirError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            if metadata.is_dir() {
-                Ok(path)
-            } else {
-                Err(DataDirError::NotDirectory(path))
-            }
-        }
+        Ok(_) => resolve_existing_dir(&path, is_remote_drive),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            create_default_dir(path, &resolved_parent)
+            create_default_dir(&resolved_parent, is_remote_drive)
         }
         Err(source) => Err(DataDirError::Io { path, source }),
     }
 }
 
-fn create_default_dir(path: PathBuf, resolved_parent: &Path) -> Result<PathBuf, DataDirError> {
+fn create_default_dir(
+    resolved_parent: &Path,
+    is_remote_drive: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, DataDirError> {
     let default_dir = resolved_parent.join("vethal");
     match fs::create_dir(&default_dir) {
-        Ok(()) => Ok(path),
+        Ok(()) => resolve_existing_dir(&default_dir, is_remote_drive),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if default_dir.is_dir() {
-                Ok(path)
-            } else {
-                Err(DataDirError::NotDirectory(path))
-            }
+            resolve_existing_dir(&default_dir, is_remote_drive)
         }
         Err(source) => Err(DataDirError::Io {
             path: default_dir,
@@ -365,6 +359,27 @@ mod tests {
         path.as_os_str()
     }
 
+    fn canonical(path: &Path) -> PathBuf {
+        fs::canonicalize(path).expect("canonical path")
+    }
+
+    #[cfg(windows)]
+    fn create_dir_symlink_or_skip(target: &Path, link: &Path) -> bool {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(1314) =>
+            {
+                eprintln!(
+                    "skipping symlink test: Windows denied directory symlink creation: {error}"
+                );
+                false
+            }
+            Err(error) => panic!("failed to create directory symlink: {error}"),
+        }
+    }
+
     fn relative_path(from: &Path, to: &Path) -> PathBuf {
         let from = std::path::absolute(from).expect("absolute base path");
         let to = std::path::absolute(to).expect("absolute target path");
@@ -400,7 +415,7 @@ mod tests {
         )
         .expect("resolve with all sources present");
 
-        assert_eq!(resolved.as_path(), cli.path());
+        assert_eq!(resolved, canonical(cli.path()));
         assert!(!default.path().join("vethal").exists());
     }
 
@@ -417,7 +432,7 @@ mod tests {
         )
         .expect("resolve from env");
 
-        assert_eq!(resolved.as_path(), env.path());
+        assert_eq!(resolved, canonical(env.path()));
         assert!(!default.path().join("vethal").exists());
     }
 
@@ -429,7 +444,7 @@ mod tests {
         let resolved = resolve_data_dir_with(None, None, Some(base.path()), &|_| false)
             .expect("create default data directory");
 
-        assert_eq!(resolved, expected);
+        assert_eq!(resolved, canonical(&expected));
         assert!(expected.is_dir());
     }
 
@@ -442,7 +457,7 @@ mod tests {
             resolve_data_dir_with(None, Some(OsStr::new("")), Some(base.path()), &|_| false)
                 .expect("create default data directory");
 
-        assert_eq!(resolved, expected);
+        assert_eq!(resolved, canonical(&expected));
         assert!(expected.is_dir());
     }
 
@@ -455,7 +470,7 @@ mod tests {
         let resolved = resolve_data_dir_with(None, None, Some(base.path()), &|_| false)
             .expect("reuse default data directory");
 
-        assert_eq!(resolved, expected);
+        assert_eq!(resolved, canonical(&expected));
     }
 
     #[test]
@@ -550,7 +565,7 @@ mod tests {
             .expect("resolve relative --data-dir");
 
         assert!(resolved.is_absolute());
-        assert_eq!(resolved, data);
+        assert_eq!(resolved, canonical(&data));
     }
 
     #[test]
@@ -565,7 +580,7 @@ mod tests {
             .expect("resolve relative VETHAL_DATA_DIR");
 
         assert!(resolved.is_absolute());
-        assert_eq!(resolved, data);
+        assert_eq!(resolved, canonical(&data));
     }
 
     #[test]
@@ -607,8 +622,10 @@ mod tests {
         let target = base.path().join("target");
         let link = base.path().join("link");
         fs::create_dir(&target).expect("create target directory");
-        std::os::windows::fs::symlink_dir(&target, &link).expect("create directory symlink");
-        let resolved_target = fs::canonicalize(&target).expect("canonical target path");
+        if !create_dir_symlink_or_skip(&target, &link) {
+            return;
+        }
+        let resolved_target = canonical(&target);
         let probe = |path: &Path| path == resolved_target;
 
         let error = resolve_data_dir_with(Some(&link), None, None, &probe)
@@ -624,12 +641,31 @@ mod tests {
         let target = base.path().join("target");
         let link = base.path().join("link");
         fs::create_dir(&target).expect("create target directory");
-        std::os::windows::fs::symlink_dir(&target, &link).expect("create directory symlink");
+        if !create_dir_symlink_or_skip(&target, &link) {
+            return;
+        }
 
         let resolved = resolve_data_dir_with(Some(&link), None, None, &|_| false)
             .expect("symlink to local target is accepted");
 
-        assert_eq!(resolved.as_path(), link.as_path());
+        assert_eq!(resolved, canonical(&target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_existing_symlink_to_local_target_returns_resolved_target() {
+        let base = TestDir::new("default-existing-symlink-local");
+        let target = base.path().join("target");
+        let linked_default = base.path().join("vethal");
+        fs::create_dir(&target).expect("create target directory");
+        if !create_dir_symlink_or_skip(&target, &linked_default) {
+            return;
+        }
+
+        let resolved = resolve_data_dir_with(None, None, Some(base.path()), &|_| false)
+            .expect("default symlink to local target is accepted");
+
+        assert_eq!(resolved, canonical(&target));
     }
 
     #[cfg(windows)]
@@ -639,9 +675,10 @@ mod tests {
         let real_parent = base.path().join("real-parent");
         let linked_parent = base.path().join("linked-parent");
         fs::create_dir(&real_parent).expect("create real parent directory");
-        std::os::windows::fs::symlink_dir(&real_parent, &linked_parent)
-            .expect("create parent directory symlink");
-        let resolved_parent = fs::canonicalize(&real_parent).expect("canonical parent path");
+        if !create_dir_symlink_or_skip(&real_parent, &linked_parent) {
+            return;
+        }
+        let resolved_parent = canonical(&real_parent);
         let probe = |path: &Path| path == resolved_parent;
 
         let error = resolve_data_dir_with(None, None, Some(&linked_parent), &probe)
@@ -658,13 +695,34 @@ mod tests {
         let target = base.path().join("target");
         let linked_default = base.path().join("vethal");
         fs::create_dir(&target).expect("create target directory");
-        std::os::windows::fs::symlink_dir(&target, &linked_default)
-            .expect("create default directory symlink");
-        let resolved_target = fs::canonicalize(&target).expect("canonical target path");
+        if !create_dir_symlink_or_skip(&target, &linked_default) {
+            return;
+        }
+        let resolved_target = canonical(&target);
         let probe = |path: &Path| path == resolved_target;
 
         let error = resolve_data_dir_with(None, None, Some(base.path()), &probe)
             .expect_err("existing default symlink to remote target must be rejected");
+
+        assert!(matches!(error, DataDirError::NetworkDrive(path) if path == resolved_target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn already_existing_default_link_to_remote_target_is_rejected() {
+        let base = TestDir::new("already-exists-remote");
+        let target = base.path().join("target");
+        let default_dir = base.path().join("vethal");
+        fs::create_dir(&target).expect("create target directory");
+        if !create_dir_symlink_or_skip(&target, &default_dir) {
+            return;
+        }
+        let resolved_parent = canonical(base.path());
+        let resolved_target = canonical(&target);
+        let probe = |path: &Path| path == resolved_target;
+
+        let error = create_default_dir(&resolved_parent, &probe)
+            .expect_err("AlreadyExists link to remote target must be rejected");
 
         assert!(matches!(error, DataDirError::NetworkDrive(path) if path == resolved_target));
     }
@@ -719,7 +777,7 @@ mod tests {
         let resolved =
             resolve_data_dir(Some(dir.path()), None).expect("existing local directory is accepted");
 
-        assert_eq!(resolved.as_path(), dir.path());
+        assert_eq!(resolved, canonical(dir.path()));
     }
 
     #[test]

@@ -162,6 +162,23 @@ mod tests {
         std::path::absolute(path).expect("test directory path is absolute")
     }
 
+    #[cfg(windows)]
+    fn create_dir_symlink_or_skip(target: &Path, link: &Path) -> bool {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(1314) =>
+            {
+                eprintln!(
+                    "skipping symlink test: Windows denied directory symlink creation: {error}"
+                );
+                false
+            }
+            Err(error) => panic!("failed to create directory symlink: {error}"),
+        }
+    }
+
     fn relative_path(from: &Path, to: &Path) -> PathBuf {
         let from = std::path::absolute(from).expect("absolute base path");
         let to = std::path::absolute(to).expect("absolute target path");
@@ -211,7 +228,9 @@ mod tests {
         let project = base.path().join("project");
         let link = base.path().join("link");
         fs::create_dir(&project).expect("create project directory");
-        std::os::windows::fs::symlink_dir(&project, &link).expect("create directory symlink");
+        if !create_dir_symlink_or_skip(&project, &link) {
+            return;
+        }
 
         assert_eq!(
             project_key_for_path(&link).expect("key for symlink path"),
