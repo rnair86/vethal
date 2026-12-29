@@ -7,3 +7,7 @@ license.workspace = true
 [dependencies]
 vethal-core = { path = "../vethal-core" }
 vethal-sqlite = { path = "../vethal-sqlite" }
+
+# The stub declares its required dependency edges before code uses them.
+[lints.cargo]
+unused_dependencies = "allow"
