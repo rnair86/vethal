@@ -49,7 +49,7 @@ exit=1
 
 [Four-writer CSV](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/4.csv) and [console output](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/4.txt) · [One-writer CSV](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/1.csv) and [console output](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/1.txt) · [Verification script](https://github.com/rnair86/vethal/blob/8ad2ac90b2b42bbd1a414f28cff5e3f65e044ae6/timing/check.py)
 
-**Tested. Both runs failed.** The measured source is in commit `c3bb47f`. With the same input and working directory as above, run these in order. Each exits 1 on a missed gate. Omitting the writer option still selects four.
+**Tested. Both runs failed.** The measured source is in commit `7c1e111`. With the same input and working directory as above, run these in order. Each exits 1 on a missed gate. Omitting the writer option still selects four.
 
 ```powershell
 cargo build --release
@@ -95,7 +95,7 @@ Four writers retried 123 times and missed both limits. One writer never retried 
 
 ## Revised gate runs
 
-The limits changed after the original gate failed. The baseline used the 200–300 ms retry in commit `9674a8c`. The repeat changed only the retry to 10–20 ms and the corresponding test assertions. The commands were run one workload at a time from this directory on Windows on D with the 4,343-piece corpus:
+The limits changed after the original gate failed. The baseline used the 200–300 ms retry in commit `29b6e5d`. The repeat changed only the retry to 10–20 ms and the corresponding test assertions. The commands were run one workload at a time from this directory on Windows on D with the 4,343-piece corpus:
 
 ```powershell
 $env:CARGO_NET_OFFLINE='true'
