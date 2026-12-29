@@ -178,7 +178,7 @@ pub struct NameSearchResult {
 
 pub trait IndexStore: Send + Sync {
     /// Atomically replace all pieces for one file.
-    fn replace_file(&self, file: &FileRecord, pieces: &[Piece]) -> Result<(), StoreError>;
+    fn replace_file(&self, file: &FileRecord, pieces: &[PieceInput]) -> Result<(), StoreError>;
     fn remove_file(&self, path: &str) -> Result<(), StoreError>;
 
     fn file(&self, path: &str) -> Result<Option<FileRecord>, StoreError>;
