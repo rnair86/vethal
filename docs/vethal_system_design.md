@@ -88,7 +88,7 @@ Every requirement is numbered (`R1` to `R26`) so downstream slicing (`slicer`) a
 
 ### 3.1 Storage and Concurrency
 - **R1 [Decided]:** Provide an engine-agnostic `IndexStore` trait in `vethal-core` with zero SQLite, MCP, or model imports, validated by an engine-agnostic contract test suite.
-- **R2 [Decided]:** Implement `vethal-sqlite` using bundled SQLite (>= 3.43) in WAL mode with atomic per-file replacement, explicit FTS5 cleanup in the same transaction, and crash safety if a writer is killed mid-save.
+- **R2 [Decided; changed-piece saving tested on Linux and Windows, multi-agent gains unproven]:** Implement `vethal-sqlite` using bundled SQLite (>= 3.54) in WAL mode with atomic per-file replacement that rewrites only changed **Pieces** (Section 5.4), explicit FTS5 cleanup in the same transaction, and crash safety if a writer is killed mid-save.
 - **R3 [Proposed, Unproven]:** Use one dedicated writer connection (behind a mutex) for sync/watcher operations and short-lived reader connections for searches, plus periodic `PRAGMA wal_checkpoint(PASSIVE)` to bound WAL growth.
 - **R4 [Decided, Unproven]:** Resolve the data directory strictly in order `--data-dir`, `VETHAL_DATA_DIR`, then OS per-user local data directory; reject missing or network-drive paths with a clear error and no silent fallback.
 - **R5 [Decided, Unproven]:** On index corruption or schema/splitter version mismatch, acquire the OS sync lock and auto-rebuild into a new sequenced file (`index-v<N>-<seq>.db`) without overwriting open files on Windows.
@@ -215,7 +215,7 @@ pub trait IndexStore: Send + Sync {
 | Concern | Crate | Notes |
 |---|---|---|
 | MCP Server | `rmcp` (`stdio` transport) | Strict `stdout` protocol separation |
-| SQLite | `rusqlite` (bundled SQLite >= 3.43) | Needs `contentless_delete=1` FTS5 support |
+| SQLite | `rusqlite` 0.41+ (bundled SQLite >= 3.54) | Needs `contentless_delete=1` FTS5 support; earlier SQLite versions do not lower FTS5 BM25 totals when rows are deleted from `contentless_delete` tables |
 | File Walking | `ignore` | Respects `.gitignore` |
 | Parsing | `tree-sitter` + 5 language grammars | Rust, C#, TypeScript, Python, Go |
 | Watching | `notify` | The Windows calls it uses did not block `git worktree remove` in a test; `notify` itself is untested |
@@ -294,7 +294,8 @@ CREATE TABLE chunks (
   def_line    INTEGER,
   part        INTEGER,
   part_count  INTEGER,
-  token_count INTEGER NOT NULL
+  token_count INTEGER NOT NULL,
+  fingerprint BLOB NOT NULL          -- 32-byte SHA-256, see Section 5.4
 );
 CREATE INDEX idx_chunks_file   ON chunks(file_id);
 CREATE INDEX idx_chunks_symbol ON chunks(symbol_name);
@@ -320,6 +321,20 @@ CREATE VIRTUAL TABLE names_fts USING fts5(
   tokenize='trigram'
 );
 ```
+
+### 5.4 Saving Only Changed Pieces (Decided, single-writer tested on Linux and Windows)
+
+The `IndexStore` interface does not change. `replace_file` still receives every **Piece** in the file, and `vethal-sqlite` works out what to write.
+
+1. **Fingerprint:** SHA-256 of `symbol_name`, `code` and `tokenized_code`. Prefix each field with its length, and encode a missing name differently from an empty one. Any change to splitting, normalization or search-word rules must bump `splitter_version`.
+2. **Matching:** Inside the write transaction, read the file's stored fingerprints and match them to the new pieces. Pair identical fingerprints in `start_line` order.
+3. **Matched pieces:** Keep `chunk_id`, `chunk_bodies` and both FTS5 rows. Update other `chunks` columns only if they differ.
+4. **Unmatched pieces:** Delete old ones, including their FTS5 rows, and insert new ones.
+5. **File row:** Update it in place and keep `file_id`. Never use `INSERT OR REPLACE` on `files`, because it deletes the row and cascades to every piece.
+
+Vectors (Milestone 3.1) need their own key, because this fingerprint leaves out the path.
+
+Evidence: in a throwaway Linux test of 182 one-line edits (one writer, no readers), the median save fell from about 2.1 ms to 0.6 ms and log writes from 292 KB to 101 KB. In two throwaway Windows runs using SQLite 3.55.0 (93 Rust files, 3,127 pieces, 219 one-line edits; one writer, no readers, rough splitter), files with 30 or more pieces (n=102) had median save 13.05 ms whole vs 2.33 ms changed pieces in run 1, and 11.75 ms vs 2.38 ms in run 2. Both indexes matched a fresh index on matches, line numbers, code, 10/10 top-10 order and BM25 scores. Multi-agent gains and Vethal's real splitter are unproven.
 
 ---
 
@@ -508,7 +523,7 @@ Phase 1 delivers a complete, usable Rust-only Vethal MCP server to test real-age
 - **Deliverables:**
   - Cargo workspace (`vethal-core`, `vethal-sqlite`, `vethal`; `vethal-mcp` is added in Milestone 1.5 and `vethal-watcher` in Milestone 2.2).
   - Core domain types (`FileRecord`, `Piece`, `PieceInfo`, `Scope`, `MatchTier`, `NameSearchResult`, `StoreError`) and `IndexStore` trait.
-  - `vethal-sqlite` schema, dedicated writer + short-lived reader pool, periodic `PRAGMA wal_checkpoint(PASSIVE)`, explicit FTS5 delete, FTS5 term escaping, and versioned corruption recovery (`index-v<N>-<seq>.db`).
+  - `vethal-sqlite` schema, dedicated writer + short-lived reader pool, periodic `PRAGMA wal_checkpoint(PASSIVE)`, explicit FTS5 delete, changed-piece saving (Section 5.4), FTS5 term escaping, and versioned corruption recovery (`index-v<N>-<seq>.db`).
   - Data directory resolver (`--data-dir`, `VETHAL_DATA_DIR`, local-drive check, Windows path canonicalization).
   - Engine-agnostic storage contract test suite (atomic replace, multi-process concurrency, killed writer crash safety, two-process corruption recovery, WAL growth).
 - **Done Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` pass on Windows, including multi-process killed-writer and corruption-recovery contract tests.
@@ -631,7 +646,7 @@ Everything in Phase 3 is **proposed** unless marked decided, and begins only aft
   - **Model size cap (Decided):** <= ~500 MB download; never download without explicit user consent; verify file hashes; store in Vethal's data directory.
   - **Candidate models (Proposed):** EmbeddingGemma 300M 4-bit (~197 MB + ~20 MB tokenizer; review Gemma licence before starting) with Apache 2.0 fallbacks Granite Small R2 8-bit (~52 MB + ~2 MB tokenizer) and EmbeddingGemma 2.
   - **Runtime (Proposed):** ONNX Runtime (`fastembed`), CPU default with optional DirectML GPU acceleration (single RX 6800 test: 300 pieces in 29 s batched at 64 vs 43 s for CPU with 8 processes using all cores and 157 s for one process; DirectML is in maintenance mode so keep behind `Embedder`). Cut piece text at 512 tokens.
-  - **Vector storage & Model Signature (Proposed):** Store vectors in a separate file keyed by text hash + **Model Signature** (exact hash of weights, tokenizer, prompt framing, pooling, normalization, dimensions, truncation, splitter version; plus model family tested-compatibility list and canary-vector startup check). Search vectors in memory.
+  - **Vector storage & Model Signature (Proposed):** Store vectors in a separate file keyed by a hash of the exact text given to the model (including path and class name) + **Model Signature** (exact hash of weights, tokenizer, prompt framing, pooling, normalization, dimensions, truncation, splitter version; plus model family tested-compatibility list and canary-vector startup check). Search vectors in memory.
   - **Question tool & reply format (Decided):** Separate question tool appears only when semantic search is enabled. Replies hold up to 10 matches within a 2,000-token budget; pieces <= 250 tokens shown whole; longer pieces show first line plus top 4 lexical 8-line excerpts with omitted line ranges; overflow listed by metadata. Always fall back to word search (with notice) if the model is missing, warming, or failing.
 - **Pre-Milestone Gate:** Benchmark CPU indexing speed on a standard laptop, review EmbeddingGemma licence, and evaluate multi-agent memory overhead (~270 MB idle per process; consider shared local broker if needed).
 
@@ -697,3 +712,4 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 - **2026-12-27:** Created initial public-facing system design document, domain glossary (`GLOSSARY.md`), and six core ADRs (`docs/adr/0001` through `0006`) distilled from stress-test and design-review decisions, structured into Phases 0 through 3 for downstream ticket slicing.
 - **2026-12-28:** Split the workspace into five crates: added `vethal-watcher` and `vethal-mcp`.
 - **2026-12-28:** Added a file check after acquiring the sync lock (R25).
+- **2026-12-28:** Added changed-piece saving (Section 5.4) and raised bundled SQLite to 3.54 or newer (via `rusqlite` 0.41 or newer) so FTS5 BM25 totals stay correct after deletes.
