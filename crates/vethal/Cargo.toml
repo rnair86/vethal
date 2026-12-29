@@ -5,8 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+clap = { version = "4.6", features = ["derive"] }
+dirs = "6"
 vethal-core = { path = "../vethal-core" }
 vethal-sqlite = { path = "../vethal-sqlite" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 
 # The stub declares its required dependency edges before code uses them.
 [lints.cargo]
