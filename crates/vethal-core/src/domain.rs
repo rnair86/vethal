@@ -58,6 +58,18 @@ pub struct Piece {
     pub info: PieceInfo,
     /// Normalized UTF-8 code without a BOM and with `\n` line endings.
     pub code: String,
+}
+
+/// Input for indexing one Piece, including the search words needed on write.
+///
+/// Search words build the word index and are not returned by read operations,
+/// which return [`Piece`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PieceInput {
+    /// Metadata for the Piece.
+    pub info: PieceInfo,
+    /// Normalized UTF-8 code without a BOM and with `\n` line endings.
+    pub code: String,
     /// Search words tokenized from the Piece for word search.
     pub tokenized_code: String,
 }
@@ -114,5 +126,38 @@ mod tests {
         assert_eq!(scope.path_prefix, None);
         assert_eq!(scope.language, None);
         assert_eq!(scope.kind, None);
+    }
+
+    #[test]
+    fn piece_input_carries_search_words_but_piece_does_not() {
+        let info = PieceInfo {
+            rel_path: "src/policy.rs".into(),
+            symbol_name: Some("PolicyEngine::evaluate".into()),
+            symbol_tail: Some("evaluate".into()),
+            trait_name: None,
+            chunk_kind: "method".into(),
+            start_line: 10,
+            end_line: 14,
+            def_line: Some(10),
+            part: None,
+            part_count: None,
+            token_count: 18,
+        };
+        let input = PieceInput {
+            info: info.clone(),
+            code: "fn evaluate(&self) {}\n".into(),
+            tokenized_code: "PolicyEngine evaluate fn evaluate self".into(),
+        };
+        let piece = Piece {
+            info: input.info.clone(),
+            code: input.code.clone(),
+        };
+
+        assert_eq!(
+            input.tokenized_code,
+            "PolicyEngine evaluate fn evaluate self"
+        );
+        assert_eq!(piece.info, info);
+        assert_eq!(piece.code, "fn evaluate(&self) {}\n");
     }
 }

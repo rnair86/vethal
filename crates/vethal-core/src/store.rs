@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, Scope};
+use crate::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, PieceInput, Scope};
 
 /// Engine-agnostic storage interface for a Project's Index.
 ///
@@ -10,7 +10,7 @@ use crate::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, Scope};
 /// or row identifiers.
 pub trait IndexStore: Send + Sync {
     /// Atomically replace all Pieces for one file.
-    fn replace_file(&self, file: &FileRecord, pieces: &[Piece]) -> Result<(), StoreError>;
+    fn replace_file(&self, file: &FileRecord, pieces: &[PieceInput]) -> Result<(), StoreError>;
 
     /// Remove one file and all of its Pieces from the Index.
     fn remove_file(&self, path: &str) -> Result<(), StoreError>;
@@ -90,7 +90,9 @@ impl From<std::io::Error> for StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{FileRecord, MatchTier, NameSearchResult, Piece, PieceInfo, Scope};
+    use crate::domain::{
+        FileRecord, MatchTier, NameSearchResult, Piece, PieceInfo, PieceInput, Scope,
+    };
     use std::collections::HashMap;
     use std::io;
     use std::sync::{Arc, Mutex};
@@ -113,10 +115,17 @@ mod tests {
     }
 
     impl IndexStore for MemoryStore {
-        fn replace_file(&self, file: &FileRecord, pieces: &[Piece]) -> Result<(), StoreError> {
+        fn replace_file(&self, file: &FileRecord, pieces: &[PieceInput]) -> Result<(), StoreError> {
             let mut state = self.state();
             state.files.insert(file.rel_path.clone(), file.clone());
-            state.pieces.insert(file.rel_path.clone(), pieces.to_vec());
+            let pieces = pieces
+                .iter()
+                .map(|piece| Piece {
+                    info: piece.info.clone(),
+                    code: piece.code.clone(),
+                })
+                .collect();
+            state.pieces.insert(file.rel_path.clone(), pieces);
             Ok(())
         }
 
@@ -210,7 +219,7 @@ mod tests {
     fn index_store_is_object_safe_and_exercises_all_methods() {
         let store: Arc<dyn IndexStore> = Arc::new(MemoryStore::default());
         let scope = Scope::default();
-        let piece = Piece {
+        let piece_input = PieceInput {
             info: PieceInfo {
                 rel_path: "src/policy.rs".into(),
                 symbol_name: Some("PolicyEngine::evaluate".into()),
@@ -238,13 +247,13 @@ mod tests {
         };
 
         store
-            .replace_file(&file, std::slice::from_ref(&piece))
+            .replace_file(&file, std::slice::from_ref(&piece_input))
             .unwrap();
         assert_eq!(store.file("src/policy.rs").unwrap(), Some(file.clone()));
         assert_eq!(store.all_files().unwrap(), vec![file.clone()]);
         assert_eq!(
             store.outline("src/policy.rs").unwrap(),
-            vec![piece.info.clone()]
+            vec![piece_input.info.clone()]
         );
 
         let name_result = store.find_name("evaluate", &scope, 5, 5).unwrap();
