@@ -1,5 +1,6 @@
 //! Project path normalization and deterministic Project Key derivation.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -8,10 +9,12 @@ const PROJECT_KEY_LEN: usize = 16;
 const DIGEST_BYTES_FOR_KEY: usize = PROJECT_KEY_LEN / 2;
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
-/// Normalizes a project path into the canonical string form used for Project Keys.
+/// Normalizes a canonical project path into the string form used for Project Keys.
 ///
-/// This strips a Windows extended-length `\\?\` prefix (turning an extended UNC
-/// path back into `\\server\share`), converts separators to `/`, removes a
+/// The input must already be canonical: absolute, with `.`/`..` segments and
+/// symlinks/junctions resolved (see [`canonical_project_path`]). This pure
+/// helper strips a Windows extended-length `\\?\` prefix (turning an extended
+/// UNC path back into `\\server\share`), converts separators to `/`, removes a
 /// trailing slash except for roots such as `D:/`, and lowercases the path on
 /// Windows.
 pub fn normalize_project_path(path: &Path) -> String {
@@ -58,10 +61,28 @@ fn is_root(path: &str) -> bool {
     bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-/// Derives the deterministic Project Key for a project's Main Copy path.
+/// Canonicalizes a project path on disk before Project Key derivation.
 ///
-/// The key is the first 16 lowercase hexadecimal characters of the SHA-256
-/// digest of the normalized path. Different Windows spellings of the same path
+/// Resolves relative paths, `.`/`..` segments, symlinks and junctions. This is
+/// a filesystem boundary only; it does not perform Git discovery or resolve
+/// worktrees to a Main Copy.
+pub fn canonical_project_path(path: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(path)
+}
+
+/// Canonicalizes a project path on disk and derives its Project Key.
+///
+/// Use this for raw filesystem paths. Call [`project_key_from_canonical_path`]
+/// directly only when the path is already canonical.
+pub fn project_key_for_path(path: &Path) -> io::Result<String> {
+    canonical_project_path(path).map(|canonical| project_key_from_canonical_path(&canonical))
+}
+
+/// Derives the deterministic Project Key for a project's canonical Main Copy path.
+///
+/// The input must already be canonical (see [`canonical_project_path`]). The key
+/// is the first 16 lowercase hexadecimal characters of the SHA-256 digest of the
+/// normalized path. Different Windows spellings of the same canonical path
 /// produce the same key.
 pub fn project_key_from_canonical_path(canonical_path: &Path) -> String {
     let normalized = normalize_project_path(canonical_path);
@@ -98,6 +119,115 @@ pub fn sync_lock_path(project_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = target_test_root(&format!("{name}-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).expect("create test directory under target");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn target_test_root(name: &str) -> PathBuf {
+        let target = match std::env::var_os("CARGO_TARGET_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target"),
+        };
+        let path = target
+            .join("test-data")
+            .join("vethal-core-paths")
+            .join(name);
+        std::path::absolute(path).expect("test directory path is absolute")
+    }
+
+    fn relative_path(from: &Path, to: &Path) -> PathBuf {
+        let from = std::path::absolute(from).expect("absolute base path");
+        let to = std::path::absolute(to).expect("absolute target path");
+        let from_components: Vec<_> = from.components().collect();
+        let to_components: Vec<_> = to.components().collect();
+        let common = from_components
+            .iter()
+            .zip(&to_components)
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        let mut relative = PathBuf::new();
+        for _ in common..from_components.len() {
+            relative.push("..");
+        }
+        for component in &to_components[common..] {
+            relative.push(component.as_os_str());
+        }
+        relative
+    }
+
+    #[test]
+    fn project_key_for_path_canonicalizes_relative_and_parent_segments() {
+        let base = TestDir::new("relative-and-dotdot");
+        let project = base.path().join("project");
+        let child = project.join("child");
+        fs::create_dir_all(&child).expect("create project directory");
+
+        let expected = project_key_for_path(&project).expect("key for absolute project path");
+        let cwd = std::env::current_dir().expect("current directory");
+        let relative = relative_path(&cwd, &project);
+
+        assert_eq!(
+            project_key_for_path(&relative).expect("key for relative project path"),
+            expected
+        );
+        assert_eq!(
+            project_key_for_path(&child.join("..")).expect("key for path with parent segment"),
+            expected
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn project_key_for_path_resolves_symlink() {
+        let base = TestDir::new("symlink");
+        let project = base.path().join("project");
+        let link = base.path().join("link");
+        fs::create_dir(&project).expect("create project directory");
+        std::os::windows::fs::symlink_dir(&project, &link).expect("create directory symlink");
+
+        assert_eq!(
+            project_key_for_path(&link).expect("key for symlink path"),
+            project_key_for_path(&project).expect("key for target path")
+        );
+    }
+
+    #[test]
+    fn project_key_for_path_reports_missing_path() {
+        let base = TestDir::new("missing");
+        let missing = base.path().join("missing");
+
+        let error = project_key_for_path(&missing).expect_err("missing path must fail");
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
 
     #[cfg(windows)]
     #[test]
