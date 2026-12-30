@@ -154,6 +154,23 @@ fn table_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     rows.collect()
 }
 
+/// Strictly validates an existing index without creating or modifying anything.
+///
+/// Missing tables or metadata are corruption; schema or splitter version
+/// mismatches are version mismatches.
+pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
+    let tables = table_names(conn).map_err(map_sqlite)?;
+    for required in REQUIRED_TABLES {
+        if !tables.contains(required) {
+            return Err(StoreError::Corrupted(format!(
+                "index is missing required table {required}"
+            )));
+        }
+    }
+    let meta = read_meta(conn).map_err(map_sqlite)?;
+    validate_meta(&meta)
+}
+
 /// Creates and initializes a fresh index, or validates an existing index
 /// without modifying its metadata or schema. The check and inserts share one
 /// `BEGIN IMMEDIATE` transaction so concurrent openers cannot race or leave

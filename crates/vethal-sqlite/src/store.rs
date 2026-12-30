@@ -12,6 +12,7 @@ use vethal_core::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, PieceI
 use vethal_core::store::{IndexStore, StoreError};
 
 use crate::error::map_sqlite;
+use crate::recovery::{self, OpenOutcome};
 use crate::schema::{self, MIN_SQLITE_VERSION_NUMBER};
 
 /// SQLite implementation of the engine-agnostic [`IndexStore`] contract.
@@ -26,15 +27,32 @@ pub struct SqliteIndexStore {
 }
 
 impl SqliteIndexStore {
+    /// Opens the active index in `project_dir`, recovering into a new
+    /// sequenced file when the active index is damaged or from another version.
+    pub fn open_in_dir(
+        project_dir: impl AsRef<Path>,
+        project_root: &str,
+        lock_path: impl AsRef<Path>,
+    ) -> Result<OpenOutcome, StoreError> {
+        ensure_sqlite_version()?;
+        let project_dir = project_dir.as_ref();
+        let lock_path = lock_path.as_ref();
+        std::fs::create_dir_all(project_dir).map_err(StoreError::Io)?;
+
+        if let Some((_sequence, path)) = recovery::discover_active_index(project_dir) {
+            match recovery::open_valid_active(&path) {
+                Ok(store) => return Ok(OpenOutcome::new(store, false, path)),
+                Err(StoreError::Corrupted(_) | StoreError::VersionMismatch(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+
+        recovery::recover_to_next_sequence(project_dir, project_root, lock_path)
+    }
+
     /// Opens or creates an index at `db_path` for `project_root`.
     pub fn open(db_path: impl AsRef<Path>, project_root: &str) -> Result<Self, StoreError> {
-        let runtime_version = rusqlite::version_number();
-        if runtime_version < MIN_SQLITE_VERSION_NUMBER {
-            return Err(StoreError::VersionMismatch(format!(
-                "SQLite 3.54 or newer is required (runtime reports {})",
-                rusqlite::version()
-            )));
-        }
+        ensure_sqlite_version()?;
 
         let db_path = db_path.as_ref().to_path_buf();
         let mut connection = Connection::open(&db_path).map_err(map_sqlite)?;
@@ -46,6 +64,18 @@ impl SqliteIndexStore {
             db_path,
             writer: Mutex::new(connection),
         })
+    }
+
+    pub(crate) fn from_connection(db_path: PathBuf, connection: Connection) -> Self {
+        Self {
+            db_path,
+            writer: Mutex::new(connection),
+        }
+    }
+
+    /// Returns the on-disk path of the active index file.
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
     }
 
     fn lock_writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
@@ -63,6 +93,16 @@ impl SqliteIndexStore {
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         Ok(connection)
     }
+}
+
+fn ensure_sqlite_version() -> Result<(), StoreError> {
+    if rusqlite::version_number() < MIN_SQLITE_VERSION_NUMBER {
+        return Err(StoreError::VersionMismatch(format!(
+            "SQLite 3.54 or newer is required (runtime reports {})",
+            rusqlite::version()
+        )));
+    }
+    Ok(())
 }
 
 fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
