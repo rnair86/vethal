@@ -1,0 +1,3 @@
+$ cargo clippy --offline --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.42s
+exit_code=0

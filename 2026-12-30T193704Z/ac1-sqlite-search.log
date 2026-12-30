@@ -1,0 +1,21 @@
+$ cargo test --offline -p vethal-sqlite --test sqlite_search
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+     Running tests\sqlite_search.rs (target\debug\build\vethal-sqlite/9cfe414449556563\out\sqlite_search-9cfe414449556563.exe)
+
+running 12 tests
+test search_words_returns_empty_for_empty_terms_whitespace_or_zero_limit ... ok
+test nul_bytes_return_no_matches_without_sqlite_errors ... ok
+test find_name_normalizes_query_to_nfc_for_exact_matching ... ok
+test search_words_orders_by_bm25_weights_then_path_and_line ... ok
+test find_name_overflow_does_not_require_code_bodies ... ok
+test search_words_applies_limit_path_prefix_and_nfc_normalization ... ok
+test find_name_reports_total_overflow_and_applies_limits ... ok
+test find_name_applies_path_prefix_scope_inside_each_tier ... ok
+test search_words_escapes_punctuation_and_returns_code ... ok
+test find_name_tiers_stop_at_first_match_and_skip_short_trigram ... ok
+test find_name_handles_quotes_punctuation_and_operators_without_syntax_errors ... ok
+test find_name_reads_all_tiers_from_one_consistent_snapshot ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+exit_code=0

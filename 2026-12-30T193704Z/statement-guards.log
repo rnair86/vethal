@@ -1,0 +1,212 @@
+Revision: dff23a1841056b6559e4bee67fc3f7f9aad0e6e8
+Pinned statement joins and control-flow guards
+
+--- crates/vethal-sqlite/src/search.rs:11-45 (word search single statement; exact-full CTE; body join limited to rn <= ?3) ---
+  11: const WORD_SEARCH_SQL: &str = "
+  12: SELECT f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name, c.chunk_kind,
+  13:        c.start_line, c.end_line, c.def_line, c.part, c.part_count, c.token_count,
+  14:        b.code
+  15: FROM chunks_fts
+  16: JOIN chunks c ON c.chunk_id = chunks_fts.rowid
+  17: JOIN files f ON f.file_id = c.file_id
+  18: JOIN chunk_bodies b ON b.chunk_id = c.chunk_id
+  19: WHERE chunks_fts MATCH ?1
+  20:   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
+  21: ORDER BY bm25(chunks_fts, 2.0, 10.0, 1.0), f.rel_path, c.start_line, c.chunk_id
+  22: LIMIT ?3";
+  23: 
+  24: const EXACT_FULL_ROWS_SQL: &str = "
+  25: WITH matched AS (
+  26:   SELECT c.chunk_id, f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name,
+  27:          c.chunk_kind, c.start_line, c.end_line, c.def_line, c.part, c.part_count,
+  28:          c.token_count,
+  29:          ROW_NUMBER() OVER (ORDER BY f.rel_path, c.start_line, c.chunk_id) AS rn,
+  30:          COUNT(*) OVER () AS total_matches
+  31:   FROM chunks c
+  32:   JOIN files f ON f.file_id = c.file_id
+  33:   WHERE c.symbol_name = ?1
+  34:     AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
+  35: )
+  36: SELECT m.rel_path, m.symbol_name, m.symbol_tail, m.trait_name, m.chunk_kind,
+  37:        m.start_line, m.end_line, m.def_line, m.part, m.part_count, m.token_count,
+  38:        b.code, m.rn, m.total_matches
+  39: FROM matched m
+  40: LEFT JOIN chunk_bodies b ON b.chunk_id = m.chunk_id AND m.rn <= ?3
+  41: WHERE m.rn <= ?4
+  42: ORDER BY m.rn";
+  43: 
+  44: const EXACT_FULL_COUNT_SQL: &str = "
+  45: SELECT COUNT(*)
+
+--- crates/vethal-sqlite/src/search.rs:161-252 (short-circuit guards, deferred snapshot, tier guards) ---
+ 161: pub(crate) fn search_words(
+ 162:     store: &SqliteIndexStore,
+ 163:     terms: &[String],
+ 164:     scope: &Scope,
+ 165:     limit: usize,
+ 166: ) -> Result<Vec<Piece>, StoreError> {
+ 167:     if limit == 0 {
+ 168:         return Ok(Vec::new());
+ 169:     }
+ 170:     let Some(match_query) = build_fts5_match_query(terms) else {
+ 171:         return Ok(Vec::new());
+ 172:     };
+ 173: 
+ 174:     let connection = store.open_reader()?;
+ 175:     let mut stmt = connection.prepare(WORD_SEARCH_SQL).map_err(map_sqlite)?;
+ 176:     let rows = stmt
+ 177:         .query_map(
+ 178:             params![match_query, scope.path_prefix.as_deref(), sql_limit(limit)],
+ 179:             map_piece,
+ 180:         )
+ 181:         .map_err(map_sqlite)?;
+ 182:     rows.collect::<Result<Vec<_>, _>>().map_err(map_sqlite)
+ 183: }
+ 184: 
+ 185: pub(crate) fn find_name(
+ 186:     store: &SqliteIndexStore,
+ 187:     name: &str,
+ 188:     scope: &Scope,
+ 189:     code_limit: usize,
+ 190:     list_limit: usize,
+ 191: ) -> Result<NameSearchResult, StoreError> {
+ 192:     let Some(normalized) = normalize_query_term(name) else {
+ 193:         return Ok(empty_name_result());
+ 194:     };
+ 195: 
+ 196:     let mut connection = store.open_reader()?;
+ 197:     let transaction = connection
+ 198:         .transaction_with_behavior(TransactionBehavior::Deferred)
+ 199:         .map_err(map_sqlite)?;
+ 200:     let result = find_name_in_snapshot(&transaction, &normalized, scope, code_limit, list_limit)?;
+ 201:     transaction.commit().map_err(map_sqlite)?;
+ 202:     Ok(result)
+ 203: }
+ 204: 
+ 205: fn find_name_in_snapshot(
+ 206:     connection: &Connection,
+ 207:     normalized: &str,
+ 208:     scope: &Scope,
+ 209:     code_limit: usize,
+ 210:     list_limit: usize,
+ 211: ) -> Result<NameSearchResult, StoreError> {
+ 212:     let path_prefix = scope.path_prefix.as_deref();
+ 213: 
+ 214:     for (tier, rows_sql, count_sql) in [
+ 215:         (
+ 216:             MatchTier::ExactFull,
+ 217:             EXACT_FULL_ROWS_SQL,
+ 218:             EXACT_FULL_COUNT_SQL,
+ 219:         ),
+ 220:         (
+ 221:             MatchTier::ExactShort,
+ 222:             EXACT_SHORT_ROWS_SQL,
+ 223:             EXACT_SHORT_COUNT_SQL,
+ 224:         ),
+ 225:     ] {
+ 226:         let tier_query = NameTierQuery {
+ 227:             tier,
+ 228:             rows_sql,
+ 229:             count_sql,
+ 230:             query: normalized,
+ 231:             path_prefix,
+ 232:             code_limit,
+ 233:             list_limit,
+ 234:         };
+ 235:         if let Some(result) = query_name_tier(connection, &tier_query)? {
+ 236:             return Ok(result);
+ 237:         }
+ 238:     }
+ 239: 
+ 240:     if normalized.chars().count() >= 3 {
+ 241:         let Some(match_query) = escape_fts5_term(normalized) else {
+ 242:             return Ok(empty_name_result());
+ 243:         };
+ 244:         let tier_query = NameTierQuery {
+ 245:             tier: MatchTier::PartialName,
+ 246:             rows_sql: PARTIAL_ROWS_SQL,
+ 247:             count_sql: PARTIAL_COUNT_SQL,
+ 248:             query: &match_query,
+ 249:             path_prefix,
+ 250:             code_limit,
+ 251:             list_limit,
+ 252:         };
+
+--- crates/vethal-sqlite/src/search.rs:271-306 (one prepared statement per tier) ---
+ 271: fn query_name_tier(
+ 272:     connection: &Connection,
+ 273:     request: &NameTierQuery<'_>,
+ 274: ) -> Result<Option<NameSearchResult>, StoreError> {
+ 275:     let code_limit = sql_limit(request.code_limit);
+ 276:     let row_cap = sql_limit(request.code_limit.saturating_add(request.list_limit));
+ 277:     if row_cap == 0 {
+ 278:         let total: i64 = connection
+ 279:             .query_row(
+ 280:                 request.count_sql,
+ 281:                 params![request.query, request.path_prefix],
+ 282:                 |row| row.get(0),
+ 283:             )
+ 284:             .map_err(map_sqlite)?;
+ 285:         if total <= 0 {
+ 286:             return Ok(None);
+ 287:         }
+ 288:         return Ok(Some(NameSearchResult {
+ 289:             tier: request.tier,
+ 290:             total_matches: u64::try_from(total).map_err(|_| invalid_count(total))?,
+ 291:             top_pieces: Vec::new(),
+ 292:             overflow: Vec::new(),
+ 293:             other_names: Vec::new(),
+ 294:             other_names_more: 0,
+ 295:         }));
+ 296:     }
+ 297: 
+ 298:     let mut stmt = connection.prepare(request.rows_sql).map_err(map_sqlite)?;
+ 299:     let rows = stmt
+ 300:         .query_map(
+ 301:             params![request.query, request.path_prefix, code_limit, row_cap],
+ 302:             map_name_row,
+ 303:         )
+ 304:         .map_err(map_sqlite)?;
+ 305:     let rows: Vec<NameRow> = rows.collect::<Result<_, _>>().map_err(map_sqlite)?;
+ 306:     let Some(first) = rows.first() else {
+
+--- crates/vethal-core/src/query.rs:8-45 (trim, NUL rejection, NFC, quote doubling, join) ---
+   8: /// FTS5 receives SQLite text as a C string, so a NUL would truncate the quoted
+   9: /// term and leave an unterminated string.
+  10: pub fn normalize_query_term(term: &str) -> Option<String> {
+  11:     let trimmed = term.trim();
+  12:     if trimmed.is_empty() || trimmed.contains('\0') {
+  13:         return None;
+  14:     }
+  15:     Some(trimmed.nfc().collect())
+  16: }
+  17: 
+  18: /// Escapes one user-supplied term for an FTS5 `MATCH` query.
+  19: ///
+  20: /// Trims whitespace and NFC-normalizes the term first. Empty or
+  21: /// whitespace-only terms return `None`. Spaces inside the term are kept.
+  22: pub fn escape_fts5_term(term: &str) -> Option<String> {
+  23:     let normalized = normalize_query_term(term)?;
+  24:     let escaped = normalized.replace('"', "\"\"");
+  25:     Some(format!("\"{escaped}\""))
+  26: }
+  27: 
+  28: /// Builds an FTS5 `MATCH` query from plain user terms.
+  29: ///
+  30: /// Calls [`escape_fts5_term`] for each term, drops empty terms, joins the
+  31: /// escaped terms with single spaces, and returns `None` when no term remains.
+  32: pub fn build_fts5_match_query(terms: &[String]) -> Option<String> {
+  33:     if terms.iter().any(|term| term.contains('\0')) {
+  34:         return None;
+  35:     }
+  36:     let escaped: Vec<String> = terms
+  37:         .iter()
+  38:         .filter_map(|term| escape_fts5_term(term))
+  39:         .collect();
+  40:     if escaped.is_empty() {
+  41:         None
+  42:     } else {
+  43:         Some(escaped.join(" "))
+  44:     }
+  45: }
+
