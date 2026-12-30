@@ -64,30 +64,13 @@ impl SqliteIndexStore {
     }
 
     pub(crate) fn open_existing_validated(db_path: &Path) -> Result<Self, StoreError> {
-        ensure_sqlite_version()?;
-        let connection = Connection::open_with_flags(
-            db_path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(map_sqlite)?;
-        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        let connection = open_read_write_connection(db_path)?;
         recovery::validate_connection(&connection)?;
         Self::from_writer_connection(db_path.to_path_buf(), connection)
     }
 
     pub(crate) fn open_new_connection(db_path: &Path) -> Result<Connection, StoreError> {
-        ensure_sqlite_version()?;
-        let connection = Connection::open_with_flags(
-            db_path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(map_sqlite)?;
-        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
-        Ok(connection)
+        open_read_write_connection(db_path)
     }
 
     pub(crate) fn initialize_new(
@@ -138,6 +121,19 @@ fn ensure_sqlite_version() -> Result<(), StoreError> {
         )));
     }
     Ok(())
+}
+
+fn open_read_write_connection(db_path: &Path) -> Result<Connection, StoreError> {
+    ensure_sqlite_version()?;
+    let connection = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(map_sqlite)?;
+    schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+    Ok(connection)
 }
 
 fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
