@@ -168,8 +168,9 @@ pub(crate) fn initialize_or_validate(
 
     let tables = table_names(&tx).map_err(map_sqlite)?;
     let has_meta_table = tables.contains("index_meta");
-    let has_other_index_tables = ["files", "chunks", "chunk_bodies", "chunks_fts", "names_fts"]
+    let has_other_index_tables = REQUIRED_TABLES
         .iter()
+        .filter(|table| **table != "index_meta")
         .any(|table| tables.contains(*table));
 
     if has_meta_table {

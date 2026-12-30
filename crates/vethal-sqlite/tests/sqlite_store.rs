@@ -275,6 +275,59 @@ fn open_rejects_valid_metadata_when_a_required_table_is_missing() {
 }
 
 #[test]
+fn open_rejects_missing_or_empty_meta_when_any_index_table_exists() {
+    let dir_missing = TestDir::new("meta-missing-partial-tables");
+    let conn = raw_conn(&dir_missing.db_path());
+    conn.execute("CREATE TABLE files (file_id INTEGER PRIMARY KEY)", [])
+        .expect("create partial files table");
+    drop(conn);
+    let result = SqliteIndexStore::open(dir_missing.db_path(), "/project/vethal");
+    assert!(
+        matches!(result, Err(StoreError::Corrupted(_))),
+        "missing index_meta with only files table must be corruption"
+    );
+    let conn = raw_conn(&dir_missing.db_path());
+    let tables: BTreeSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .expect("prepare table query")
+        .query_map([], |row| row.get(0))
+        .expect("query tables")
+        .collect::<Result<_, _>>()
+        .expect("collect tables");
+    assert!(tables.contains("files"));
+    assert!(!tables.contains("chunks"));
+    drop(conn);
+
+    let dir_empty = TestDir::new("meta-empty-partial-tables");
+    let conn = raw_conn(&dir_empty.db_path());
+    conn.execute_batch(
+        "CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE TABLE files (file_id INTEGER PRIMARY KEY);",
+    )
+    .expect("create empty meta and partial files table");
+    drop(conn);
+    let result = SqliteIndexStore::open(dir_empty.db_path(), "/project/vethal");
+    assert!(
+        matches!(result, Err(StoreError::Corrupted(_))),
+        "empty index_meta with files table must be corruption"
+    );
+    let conn = raw_conn(&dir_empty.db_path());
+    let tables: BTreeSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .expect("prepare table query")
+        .query_map([], |row| row.get(0))
+        .expect("query tables")
+        .collect::<Result<_, _>>()
+        .expect("collect tables");
+    assert!(tables.contains("files"));
+    assert!(!tables.contains("chunks"));
+    let meta_count: i64 = conn
+        .query_row("SELECT count(*) FROM index_meta", [], |row| row.get(0))
+        .expect("count meta rows");
+    assert_eq!(meta_count, 0);
+}
+
+#[test]
 fn concurrent_open_of_fresh_database_creates_one_complete_metadata_set() {
     let dir = TestDir::new("concurrent-open");
     let db_path = dir.db_path();

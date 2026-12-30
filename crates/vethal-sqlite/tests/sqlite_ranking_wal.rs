@@ -309,7 +309,11 @@ fn wal_stays_bounded_over_250_replacements_that_change_every_piece() {
                 &wal_pieces(rel, version),
             )
             .expect("replacement that changes every piece");
-        sizes.push(fs::metadata(&wal_file).map(|meta| meta.len()).unwrap_or(0));
+        sizes.push(
+            fs::metadata(&wal_file)
+                .expect("WAL file metadata after commit")
+                .len(),
+        );
     }
 
     let max_wal = *sizes.iter().max().expect("WAL size samples");

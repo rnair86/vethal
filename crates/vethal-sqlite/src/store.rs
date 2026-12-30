@@ -475,10 +475,8 @@ impl IndexStore for SqliteIndexStore {
                  JOIN files f ON f.file_id = c.file_id
                  WHERE f.rel_path = ?1
                  ORDER BY c.start_line, c.end_line,
-                          COALESCE(c.symbol_name, ''), COALESCE(c.symbol_tail, ''),
-                          COALESCE(c.trait_name, ''), c.chunk_kind,
-                          COALESCE(c.def_line, 0), COALESCE(c.part, 0),
-                          COALESCE(c.part_count, 0), c.token_count",
+                          c.symbol_name, c.symbol_tail, c.trait_name, c.chunk_kind,
+                          c.def_line, c.part, c.part_count, c.token_count",
             )
             .map_err(map_sqlite)?;
         let rows = stmt

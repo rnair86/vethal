@@ -622,6 +622,63 @@ fn outline_same_line_ties_do_not_depend_on_chunk_id_history() {
 }
 
 #[test]
+fn outline_same_line_missing_and_empty_symbol_ties_match_fresh() {
+    let dir = TestDir::new("same-line-nullable-outline");
+    let store = open_store(&dir);
+    let fresh_dir = TestDir::new("same-line-nullable-outline-fresh");
+    let fresh = open_store(&fresh_dir);
+    let rel = "src/same_line_nullable.rs";
+    let mut missing_v1 = piece(
+        rel,
+        None,
+        "function",
+        1,
+        1,
+        "fn anonymous() { v1(); }\n",
+        "fn anonymous v1",
+    );
+    missing_v1.info.def_line = None;
+    let mut empty = piece(
+        rel,
+        Some(""),
+        "function",
+        1,
+        1,
+        "fn empty_name() { v1(); }\n",
+        "fn empty_name v1",
+    );
+    empty.info.def_line = None;
+    store
+        .replace_file(&file_record(rel, "v1", 100), &[missing_v1, empty.clone()])
+        .expect("initial same-line nullable pieces");
+
+    let mut missing_v2 = piece(
+        rel,
+        None,
+        "function",
+        1,
+        1,
+        "fn anonymous() { v2(); }\n",
+        "fn anonymous v2",
+    );
+    missing_v2.info.def_line = None;
+    let final_file = file_record(rel, "v2", 200);
+    store
+        .replace_file(&final_file, &[missing_v2.clone(), empty.clone()])
+        .expect("edit missing-name same-line piece");
+    fresh
+        .replace_file(&final_file, &[missing_v2.clone(), empty.clone()])
+        .expect("fresh index of nullable same-line pieces");
+
+    let edited_outline = store.outline(rel).expect("edited outline");
+    assert_eq!(edited_outline, fresh.outline(rel).expect("fresh outline"));
+    assert_eq!(
+        edited_outline,
+        vec![missing_v2.info.clone(), empty.info.clone()]
+    );
+}
+
+#[test]
 fn failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts() {
     let dir = TestDir::new("rollback-replace");
     let store = open_store(&dir);
