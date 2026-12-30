@@ -154,12 +154,11 @@ fn table_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     rows.collect()
 }
 
-/// Strictly validates an existing index without creating or modifying anything.
-///
-/// Missing tables or metadata are corruption; schema or splitter version
-/// mismatches are version mismatches.
-pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
-    let tables = table_names(conn).map_err(map_sqlite)?;
+fn validate_loaded_index(
+    tables: &BTreeSet<String>,
+    meta: &BTreeMap<String, String>,
+) -> Result<(), StoreError> {
+    validate_meta(meta)?;
     for required in REQUIRED_TABLES {
         if !tables.contains(required) {
             return Err(StoreError::Corrupted(format!(
@@ -167,8 +166,22 @@ pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
             )));
         }
     }
+    Ok(())
+}
+
+/// Strictly validates an existing index without creating or modifying anything.
+///
+/// Missing tables or metadata are corruption; schema or splitter version
+/// mismatches are version mismatches.
+pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
+    let tables = table_names(conn).map_err(map_sqlite)?;
+    if !tables.contains("index_meta") {
+        return Err(StoreError::Corrupted(
+            "index is missing required table index_meta".to_string(),
+        ));
+    }
     let meta = read_meta(conn).map_err(map_sqlite)?;
-    validate_meta(&meta)
+    validate_loaded_index(&tables, &meta)
 }
 
 /// Creates and initializes a fresh index, or validates an existing index
@@ -193,14 +206,7 @@ pub(crate) fn initialize_or_validate(
     if has_meta_table {
         let meta = read_meta(&tx).map_err(map_sqlite)?;
         if !meta.is_empty() {
-            validate_meta(&meta)?;
-            for required in REQUIRED_TABLES {
-                if !tables.contains(required) {
-                    return Err(StoreError::Corrupted(format!(
-                        "index is missing required table {required}"
-                    )));
-                }
-            }
+            validate_loaded_index(&tables, &meta)?;
             tx.commit().map_err(map_sqlite)?;
             return Ok(());
         }

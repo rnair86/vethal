@@ -39,12 +39,10 @@ impl SqliteIndexStore {
         let lock_path = lock_path.as_ref();
         std::fs::create_dir_all(project_dir).map_err(StoreError::Io)?;
 
-        if let Some((_sequence, path)) = recovery::discover_active_index(project_dir) {
-            match recovery::open_valid_active(&path) {
-                Ok(store) => return Ok(OpenOutcome::new(store, false, path)),
-                Err(StoreError::Corrupted(_) | StoreError::VersionMismatch(_)) => {}
-                Err(error) => return Err(error),
-            }
+        if let recovery::ActiveIndex::Valid(store, path) =
+            recovery::inspect_active_index(project_dir)?
+        {
+            return Ok(OpenOutcome::new(store, false, path));
         }
 
         recovery::recover_to_next_sequence(project_dir, project_root, lock_path)
@@ -58,24 +56,29 @@ impl SqliteIndexStore {
         let mut connection = Connection::open(&db_path).map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         schema::initialize_or_validate(&mut connection, project_root)?;
-        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
+        Self::from_writer_connection(db_path, connection)
+    }
 
+    pub(crate) fn open_existing(db_path: &Path) -> Result<Self, StoreError> {
+        ensure_sqlite_version()?;
+        let connection = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(map_sqlite)?;
+        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        Self::from_writer_connection(db_path.to_path_buf(), connection)
+    }
+
+    fn from_writer_connection(
+        db_path: PathBuf,
+        connection: Connection,
+    ) -> Result<Self, StoreError> {
+        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
         Ok(Self {
             db_path,
             writer: Mutex::new(connection),
         })
-    }
-
-    pub(crate) fn from_connection(db_path: PathBuf, connection: Connection) -> Self {
-        Self {
-            db_path,
-            writer: Mutex::new(connection),
-        }
-    }
-
-    /// Returns the on-disk path of the active index file.
-    pub fn db_path(&self) -> &Path {
-        &self.db_path
     }
 
     fn lock_writer(&self) -> Result<MutexGuard<'_, Connection>, StoreError> {
@@ -554,5 +557,137 @@ impl IndexStore for SqliteIndexStore {
         limit: usize,
     ) -> Result<Vec<Piece>, StoreError> {
         crate::search::search_words(self, terms, scope, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let target = match std::env::var_os("CARGO_TARGET_DIR") {
+                Some(dir) => PathBuf::from(dir),
+                None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("..")
+                    .join("target"),
+            };
+            let path = std::path::absolute(
+                target
+                    .join("test-data")
+                    .join("vethal-sqlite-store-unit")
+                    .join(format!("{name}-{}-{id}", std::process::id())),
+            )
+            .expect("test directory path is absolute");
+            fs::create_dir_all(&path).expect("create test directory under target");
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn file_record(rel_path: &str, marker: &str) -> FileRecord {
+        FileRecord {
+            rel_path: rel_path.to_string(),
+            sha256: format!("sha256-{marker}"),
+            size: marker.len() as u64,
+            mtime_ns: 1_700_000_000_000_000_000,
+            language: Some("Rust".to_string()),
+            generated: false,
+            indexed_at: 100,
+        }
+    }
+
+    fn piece(rel_path: &str, symbol_name: &str, code: &str, tokenized_code: &str) -> PieceInput {
+        PieceInput {
+            info: PieceInfo {
+                rel_path: rel_path.to_string(),
+                symbol_name: Some(symbol_name.to_string()),
+                symbol_tail: Some(symbol_name.to_string()),
+                trait_name: None,
+                chunk_kind: "function".to_string(),
+                start_line: 1,
+                end_line: 2,
+                def_line: Some(1),
+                part: None,
+                part_count: None,
+                token_count: (code.len() as f64 / 3.5).ceil() as u32,
+            },
+            code: code.to_string(),
+            tokenized_code: tokenized_code.to_string(),
+        }
+    }
+
+    #[test]
+    fn replace_file_disk_full_rolls_back_and_reports_storage_full() {
+        let dir = TestDir::new("disk-full");
+        let db_path = dir.path.join("index-v1.db");
+        let store = SqliteIndexStore::open(&db_path, "/project/vethal").expect("open store");
+
+        let base_file = file_record("src/base.rs", "base");
+        let base_piece = piece("src/base.rs", "base", "fn base() {}\n", "base fn");
+        store
+            .replace_file(&base_file, std::slice::from_ref(&base_piece))
+            .expect("insert baseline file");
+
+        {
+            let guard = store.lock_writer().expect("writer lock");
+            let page_count: i64 = guard
+                .query_row("PRAGMA page_count", [], |row| row.get(0))
+                .expect("read page count");
+            let max_pages: i64 = guard
+                .query_row(
+                    &format!("PRAGMA max_page_count = {page_count}"),
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("limit page count");
+            assert!(max_pages >= page_count);
+        }
+
+        let big_file = file_record("src/big.rs", "big");
+        let big_code = "x".repeat(256 * 1024);
+        let big_piece = piece("src/big.rs", "big", &big_code, "big fn");
+        let result = store.replace_file(&big_file, std::slice::from_ref(&big_piece));
+
+        let error = match result {
+            Err(error) => error,
+            Ok(()) => panic!("expected disk-full failure"),
+        };
+        assert!(
+            matches!(&error, StoreError::Io(io_error) if io_error.kind() == std::io::ErrorKind::StorageFull),
+            "unexpected error: {error:?}"
+        );
+
+        assert_eq!(
+            store.file("src/base.rs").expect("read base file"),
+            Some(base_file)
+        );
+        assert_eq!(
+            store.outline("src/base.rs").expect("read base outline"),
+            vec![base_piece.info]
+        );
+        assert_eq!(store.file("src/big.rs").expect("read big file"), None);
+        assert!(
+            store
+                .search_words(&["big".to_string()], &Scope::default(), 5)
+                .expect("search big")
+                .is_empty(),
+            "failed disk-full write must roll back search rows"
+        );
     }
 }

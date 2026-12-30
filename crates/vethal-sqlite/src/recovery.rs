@@ -46,11 +46,13 @@ impl OpenOutcome {
     pub fn store(&self) -> &SqliteIndexStore {
         &self.store
     }
+}
 
-    /// Returns the opened SQLite store.
-    pub fn into_store(self) -> SqliteIndexStore {
-        self.store
-    }
+/// Outcome of inspecting the active index without creating anything.
+pub(crate) enum ActiveIndex {
+    Valid(SqliteIndexStore, PathBuf),
+    Recoverable(u64),
+    Absent,
 }
 
 fn index_file_name(sequence: u64) -> String {
@@ -163,17 +165,20 @@ pub(crate) fn validate_index(path: &Path) -> Result<(), StoreError> {
 
 pub(crate) fn open_valid_active(path: &Path) -> Result<SqliteIndexStore, StoreError> {
     validate_index(path)?;
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(map_sqlite)?;
-    schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
-    schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
-    Ok(SqliteIndexStore::from_connection(
-        path.to_path_buf(),
-        connection,
-    ))
+    SqliteIndexStore::open_existing(path)
+}
+
+pub(crate) fn inspect_active_index(project_dir: &Path) -> Result<ActiveIndex, StoreError> {
+    let Some((sequence, path)) = discover_active_index(project_dir) else {
+        return Ok(ActiveIndex::Absent);
+    };
+    match open_valid_active(&path) {
+        Ok(store) => Ok(ActiveIndex::Valid(store, path)),
+        Err(StoreError::Corrupted(_) | StoreError::VersionMismatch(_)) => {
+            Ok(ActiveIndex::Recoverable(sequence))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn recover_to_next_sequence(
@@ -183,38 +188,34 @@ pub(crate) fn recover_to_next_sequence(
 ) -> Result<OpenOutcome, StoreError> {
     let _lock = SyncLock::acquire(lock_path)?;
 
-    if let Some((sequence, path)) = discover_active_index(project_dir) {
-        match open_valid_active(&path) {
-            Ok(store) => return Ok(OpenOutcome::new(store, false, path)),
-            Err(StoreError::Corrupted(_) | StoreError::VersionMismatch(_)) => {
-                let next = sequence.checked_add(1).ok_or_else(|| {
-                    StoreError::Backend("index sequence number exhausted".to_string())
-                })?;
-                let next_path = project_dir.join(index_file_name(next));
-                let store = create_index_store(&next_path, project_root)?;
-                return Ok(OpenOutcome::new(store, true, next_path));
-            }
-            Err(error) => return Err(error),
+    match inspect_active_index(project_dir)? {
+        ActiveIndex::Valid(store, path) => Ok(OpenOutcome::new(store, false, path)),
+        ActiveIndex::Recoverable(sequence) => {
+            let next = sequence.checked_add(1).ok_or_else(|| {
+                StoreError::Backend("index sequence number exhausted".to_string())
+            })?;
+            let next_path = project_dir.join(index_file_name(next));
+            let store = create_index_store(&next_path, project_root)?;
+            Ok(OpenOutcome::new(store, true, next_path))
+        }
+        ActiveIndex::Absent => {
+            let base_path = project_dir.join(index_file_name(0));
+            let store = create_index_store(&base_path, project_root)?;
+            Ok(OpenOutcome::new(store, false, base_path))
         }
     }
-
-    let base_path = project_dir.join(index_file_name(0));
-    let store = create_index_store(&base_path, project_root)?;
-    Ok(OpenOutcome::new(store, false, base_path))
 }
 
 fn create_index_store(path: &Path, project_root: &str) -> Result<SqliteIndexStore, StoreError> {
+    create_index_store_with(path, |path| SqliteIndexStore::open(path, project_root))
+}
+
+fn create_index_store_with(
+    path: &Path,
+    create: impl FnOnce(&Path) -> Result<SqliteIndexStore, StoreError>,
+) -> Result<SqliteIndexStore, StoreError> {
     let existed = path.exists();
-    let result = (|| -> Result<SqliteIndexStore, StoreError> {
-        let mut connection = Connection::open(path).map_err(map_sqlite)?;
-        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
-        schema::initialize_or_validate(&mut connection, project_root)?;
-        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
-        Ok(SqliteIndexStore::from_connection(
-            path.to_path_buf(),
-            connection,
-        ))
-    })();
+    let result = create(path);
     if result.is_err() && !existed {
         remove_failed_index_files(path);
     }
@@ -749,6 +750,46 @@ mod tests {
         assert!(second.is_err());
         assert_eq!(fs::read(dir.db_path()).unwrap(), corrupt);
         assert!(!dir.path().join("index-v1-2.db").exists());
+    }
+
+    #[test]
+    fn failed_new_file_creation_removes_partial_files_and_keeps_old_index() {
+        let dir = TestDir::new("cleanup-partial-new-file");
+        let old = b"old corrupt index".to_vec();
+        fs::write(dir.db_path(), &old).unwrap();
+        let new_path = dir.path().join("index-v1-1.db");
+
+        let result = create_index_store_with(&new_path, |path| {
+            fs::write(path, b"partial new database").unwrap();
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut sidecar = path.as_os_str().to_os_string();
+                sidecar.push(suffix);
+                fs::write(PathBuf::from(sidecar), b"partial sidecar").unwrap();
+            }
+            Err(StoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "simulated disk full while creating a new index",
+            )))
+        });
+
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("expected simulated storage-full failure"),
+        };
+        assert!(
+            matches!(&error, StoreError::Io(io_error) if io_error.kind() == std::io::ErrorKind::StorageFull),
+            "unexpected error: {error:?}"
+        );
+        assert!(!new_path.exists(), "partial new index must be removed");
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = new_path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            assert!(
+                !PathBuf::from(sidecar).exists(),
+                "partial {suffix} sidecar must be removed"
+            );
+        }
+        assert_eq!(fs::read(dir.db_path()).unwrap(), old);
     }
 
     #[test]
