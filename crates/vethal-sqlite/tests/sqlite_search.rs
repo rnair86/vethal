@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
 use vethal_core::domain::{FileRecord, MatchTier, Piece, PieceInfo, PieceInput, Scope};
@@ -770,10 +770,8 @@ fn find_name_reads_all_tiers_from_one_consistent_snapshot() {
         .expect("seed old generation");
 
     let barrier = Arc::new(Barrier::new(2));
-    let stop = Arc::new(AtomicBool::new(false));
     let writer_store = Arc::clone(&store);
     let writer_barrier = Arc::clone(&barrier);
-    let writer_stop = Arc::clone(&stop);
     let old_file = file_record(rel, "old", 1);
     let new_file = file_record(rel, "new", 2);
     let writer = std::thread::spawn(move || {
@@ -788,12 +786,11 @@ fn find_name_reads_all_tiers_from_one_consistent_snapshot() {
                 .replace_file(file, std::slice::from_ref(input))
                 .expect("replace during concurrent find_name");
         }
-        writer_stop.store(true, Ordering::Release);
     });
 
     barrier.wait();
     let mut checks = 0usize;
-    while !stop.load(Ordering::Acquire) || checks < 50 {
+    while !writer.is_finished() || checks < 50 {
         let result = store
             .find_name("target", &Scope::default(), 1, 0)
             .expect("concurrent find_name");
