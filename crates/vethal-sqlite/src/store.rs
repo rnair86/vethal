@@ -53,7 +53,11 @@ impl SqliteIndexStore {
         ensure_sqlite_version()?;
 
         let db_path = db_path.as_ref().to_path_buf();
-        let mut connection = Connection::open(&db_path).map_err(map_sqlite)?;
+        let mut connection = Connection::open_with_flags(
+            &db_path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         schema::initialize_or_validate(&mut connection, project_root)?;
         Self::from_writer_connection(db_path, connection)
@@ -73,9 +77,9 @@ impl SqliteIndexStore {
         Self::from_writer_connection(db_path.to_path_buf(), connection)
     }
 
-    pub(crate) fn open_new(db_path: &Path, project_root: &str) -> Result<Self, StoreError> {
+    pub(crate) fn open_new_connection(db_path: &Path) -> Result<Connection, StoreError> {
         ensure_sqlite_version()?;
-        let mut connection = Connection::open_with_flags(
+        let connection = Connection::open_with_flags(
             db_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -83,6 +87,15 @@ impl SqliteIndexStore {
         )
         .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        Ok(connection)
+    }
+
+    pub(crate) fn initialize_new(
+        db_path: &Path,
+        project_root: &str,
+        connection: Connection,
+    ) -> Result<Self, StoreError> {
+        let mut connection = connection;
         schema::initialize_or_validate(&mut connection, project_root)?;
         Self::from_writer_connection(db_path.to_path_buf(), connection)
     }

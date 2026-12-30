@@ -168,15 +168,11 @@ pub(crate) fn validate_index(path: &Path) -> Result<(), StoreError> {
     validate_connection(&connection)
 }
 
-pub(crate) fn open_valid_active(path: &Path) -> Result<SqliteIndexStore, StoreError> {
-    SqliteIndexStore::open_existing_validated(path)
-}
-
 pub(crate) fn inspect_active_index(project_dir: &Path) -> Result<ActiveIndex, StoreError> {
     let Some((sequence, path)) = discover_active_index(project_dir)? else {
         return Ok(ActiveIndex::Absent);
     };
-    match open_valid_active(&path) {
+    match SqliteIndexStore::open_existing_validated(&path) {
         Ok(store) => Ok(ActiveIndex::Valid(store, path)),
         Err(StoreError::Corrupted(_) | StoreError::VersionMismatch(_)) => {
             Ok(ActiveIndex::Recoverable(sequence))
@@ -210,60 +206,212 @@ pub(crate) fn recover_to_next_sequence(
     }
 }
 
-fn create_index_store(path: &Path, project_root: &str) -> Result<SqliteIndexStore, StoreError> {
-    create_index_store_with(path, |path| SqliteIndexStore::open_new(path, project_root))
-}
-
-fn create_index_store_with(
-    path: &Path,
-    create: impl FnOnce(&Path) -> Result<SqliteIndexStore, StoreError>,
-) -> Result<SqliteIndexStore, StoreError> {
-    reserve_new_index_file(path)?;
-    let result = create(path);
-    if result.is_err() {
-        remove_failed_index_files(path);
-    }
-    result
-}
-
-fn reserve_new_index_file(path: &Path) -> Result<(), StoreError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => {
-            return Err(StoreError::Backend(format!(
-                "index path already exists: {}",
-                path.display()
-            )));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(StoreError::Io(error)),
-    }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileIdentity {
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    match options.open(path) {
-        Ok(file) => {
-            drop(file);
-            Ok(())
+    volume_serial_number: u32,
+    #[cfg(windows)]
+    file_index: u64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(not(any(windows, unix)))]
+    len: u64,
+}
+
+impl FileIdentity {
+    #[cfg(windows)]
+    fn from_file(file: &File) -> Result<Self, StoreError> {
+        use std::ffi::c_void;
+        use std::mem::MaybeUninit;
+        use std::os::windows::io::AsRawHandle;
+
+        #[repr(C)]
+        struct ByHandleFileInformation {
+            file_attributes: u32,
+            creation_time: [u32; 2],
+            last_access_time: [u32; 2],
+            last_write_time: [u32; 2],
+            volume_serial_number: u32,
+            file_size_high: u32,
+            file_size_low: u32,
+            number_of_links: u32,
+            file_index_high: u32,
+            file_index_low: u32,
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(
-            StoreError::Backend(format!("index path already exists: {}", path.display())),
-        ),
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFileInformationByHandle(
+                file: *mut c_void,
+                information: *mut ByHandleFileInformation,
+            ) -> i32;
+        }
+
+        let mut information = MaybeUninit::<ByHandleFileInformation>::zeroed();
+        // SAFETY: `file` owns a valid open handle and `information` is a valid
+        // writable pointer to a properly sized BY_HANDLE_FILE_INFORMATION.
+        let success =
+            unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) };
+        if success == 0 {
+            return Err(StoreError::Io(std::io::Error::last_os_error()));
+        }
+        // SAFETY: the API returned success and initialized `information`.
+        let information = unsafe { information.assume_init() };
+        let file_index =
+            (u64::from(information.file_index_high) << 32) | u64::from(information.file_index_low);
+        Ok(Self {
+            volume_serial_number: information.volume_serial_number,
+            file_index,
+        })
+    }
+
+    #[cfg(unix)]
+    fn from_file(file: &File) -> Result<Self, StoreError> {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = file.metadata().map_err(StoreError::Io)?;
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    fn from_file(file: &File) -> Result<Self, StoreError> {
+        let metadata = file.metadata().map_err(StoreError::Io)?;
+        Ok(Self {
+            len: metadata.len(),
+        })
+    }
+
+    fn from_path(path: &Path) -> Result<Self, StoreError> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .map_err(StoreError::Io)?;
+            let metadata = file.metadata().map_err(StoreError::Io)?;
+            if !metadata.is_file() {
+                return Err(StoreError::Backend(format!(
+                    "index path is not a regular file: {}",
+                    path.display()
+                )));
+            }
+            Self::from_file(&file)
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+
+            let metadata = fs::symlink_metadata(path).map_err(StoreError::Io)?;
+            if !metadata.is_file() {
+                return Err(StoreError::Backend(format!(
+                    "index path is not a regular file: {}",
+                    path.display()
+                )));
+            }
+            Ok(Self {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            })
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let file = File::open(path).map_err(StoreError::Io)?;
+            Self::from_file(&file)
+        }
+    }
+}
+
+struct ReservedNewIndex {
+    _file: File,
+    identity: FileIdentity,
+}
+
+fn ensure_absent(path: &Path, description: &str) -> Result<(), StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(StoreError::Backend(format!(
+            "{description} already exists: {}",
+            path.display()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(StoreError::Io(error)),
     }
 }
 
-fn remove_failed_index_files(path: &Path) {
-    let _ = fs::remove_file(path);
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut sidecar = path.as_os_str().to_os_string();
+    sidecar.push(suffix);
+    PathBuf::from(sidecar)
+}
+
+fn ensure_new_index_path_available(path: &Path) -> Result<(), StoreError> {
+    ensure_absent(path, "index path")?;
     for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = path.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        let _ = fs::remove_file(PathBuf::from(sidecar));
+        ensure_absent(&sidecar_path(path, suffix), "index sidecar")?;
     }
+    Ok(())
+}
+
+fn reserve_new_index_file(path: &Path) -> Result<ReservedNewIndex, StoreError> {
+    ensure_new_index_path_available(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_WRITE: u32 = 0x2;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            StoreError::Backend(format!("index path already exists: {}", path.display()))
+        } else {
+            StoreError::Io(error)
+        }
+    })?;
+    let identity = FileIdentity::from_file(&file)?;
+    Ok(ReservedNewIndex {
+        _file: file,
+        identity,
+    })
+}
+
+fn verify_reserved_path(path: &Path, reservation: &ReservedNewIndex) -> Result<(), StoreError> {
+    let identity = FileIdentity::from_path(path)?;
+    if identity != reservation.identity {
+        return Err(StoreError::Backend(format!(
+            "index path changed while creating it: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn open_reserved_index(
+    path: &Path,
+    project_root: &str,
+    reservation: &ReservedNewIndex,
+) -> Result<SqliteIndexStore, StoreError> {
+    let connection = SqliteIndexStore::open_new_connection(path)?;
+    verify_reserved_path(path, reservation)?;
+    SqliteIndexStore::initialize_new(path, project_root, connection)
+}
+
+fn create_index_store(path: &Path, project_root: &str) -> Result<SqliteIndexStore, StoreError> {
+    let reservation = reserve_new_index_file(path)?;
+    open_reserved_index(path, project_root, &reservation)
 }
 
 #[cfg(test)]
@@ -396,6 +544,10 @@ mod tests {
         assert_eq!(parse_index_file_name("index-v1-01.db"), Some(1));
         assert_eq!(parse_index_file_name("index-v1-0.db"), None);
         assert_eq!(parse_index_file_name("index-v1-00.db"), None);
+        assert_eq!(
+            parse_index_file_name("index-v1-18446744073709551616.db"),
+            None
+        );
         assert_eq!(parse_index_file_name("index-v1-abc.db"), None);
         assert_eq!(parse_index_file_name("index-v2.db"), None);
         assert_eq!(parse_index_file_name("index-v1-2.db-wal"), None);
@@ -407,6 +559,11 @@ mod tests {
         fs::write(dir.path().join("index-v1-3.db-wal"), b"sidecar").unwrap();
         fs::write(dir.path().join("index-v1-0.db"), b"zero").unwrap();
         fs::write(dir.path().join("index-v1-00.db"), b"zero padded").unwrap();
+        fs::write(
+            dir.path().join("index-v1-18446744073709551616.db"),
+            b"overflow",
+        )
+        .unwrap();
         assert_eq!(discover_active_index(dir.path()).unwrap(), None);
 
         fs::write(dir.path().join("index-v1.db"), b"base").unwrap();
@@ -788,47 +945,31 @@ mod tests {
     }
 
     #[test]
-    fn failed_new_file_creation_removes_partial_files_and_keeps_old_index() {
-        let dir = TestDir::new("vethal-sqlite-recovery-unit", "cleanup-partial-new-file");
-        let old = b"old corrupt index".to_vec();
-        fs::write(dir.db_path(), &old).unwrap();
+    fn failed_creation_preserves_existing_index_and_sidecars() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "sidecar-preserved");
+        let corrupt = b"corrupt base index".to_vec();
+        fs::write(dir.db_path(), &corrupt).unwrap();
         let new_path = dir.path().join("index-v1-1.db");
+        let wal_path = sidecar_path(&new_path, "-wal");
+        fs::write(&wal_path, b"pre-existing sidecar").unwrap();
 
-        let result = create_index_store_with(&new_path, |path| {
-            fs::write(path, b"partial new database").unwrap();
-            for suffix in ["-wal", "-shm", "-journal"] {
-                let mut sidecar = path.as_os_str().to_os_string();
-                sidecar.push(suffix);
-                fs::write(PathBuf::from(sidecar), b"partial sidecar").unwrap();
-            }
-            Err(StoreError::Io(std::io::Error::new(
-                std::io::ErrorKind::StorageFull,
-                "simulated disk full while creating a new index",
-            )))
-        });
-
-        let error = match result {
-            Err(error) => error,
-            Ok(_) => panic!("expected simulated storage-full failure"),
-        };
-        assert!(
-            matches!(&error, StoreError::Io(io_error) if io_error.kind() == std::io::ErrorKind::StorageFull),
-            "unexpected error: {error:?}"
-        );
-        assert!(!new_path.exists(), "partial new index must be removed");
-        for suffix in ["-wal", "-shm", "-journal"] {
-            let mut sidecar = new_path.as_os_str().to_os_string();
-            sidecar.push(suffix);
+        for attempt in 0..2 {
+            let result =
+                SqliteIndexStore::open_in_dir(dir.path(), "/project/vethal", dir.lock_path());
             assert!(
-                !PathBuf::from(sidecar).exists(),
-                "partial {suffix} sidecar must be removed"
+                matches!(&result, Err(StoreError::Backend(_))),
+                "attempt {attempt}: expected existing sidecar error, got {:?}",
+                result.err()
             );
+            assert_eq!(fs::read(dir.db_path()).unwrap(), corrupt);
+            assert_eq!(fs::read(&wal_path).unwrap(), b"pre-existing sidecar");
+            assert!(!new_path.exists());
+            assert!(!dir.path().join("index-v1-2.db").exists());
         }
-        assert_eq!(fs::read(dir.db_path()).unwrap(), old);
     }
 
     #[test]
-    fn reserve_new_index_file_rejects_existing_entries_without_touching_them() {
+    fn reserve_new_index_file_rejects_existing_entries_and_sidecars() {
         let dir = TestDir::new("vethal-sqlite-recovery-unit", "reserve-existing");
         let existing = dir.path().join("existing-index.db");
         fs::write(&existing, b"keep existing bytes").unwrap();
@@ -841,6 +982,90 @@ mod tests {
         let result = reserve_new_index_file(&directory);
         assert!(matches!(result, Err(StoreError::Backend(_))));
         assert!(directory.is_dir());
+
+        for (index, suffix) in ["-wal", "-shm", "-journal"].into_iter().enumerate() {
+            let path = dir.path().join(format!("candidate-{index}.db"));
+            let sidecar = sidecar_path(&path, suffix);
+            fs::write(&sidecar, b"keep existing sidecar").unwrap();
+            let result = reserve_new_index_file(&path);
+            assert!(matches!(result, Err(StoreError::Backend(_))));
+            assert_eq!(fs::read(&sidecar).unwrap(), b"keep existing sidecar");
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn reservation_protects_new_file_from_replacement_before_open() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "reservation-replacement");
+        let path = dir.path().join("index-v1-1.db");
+        let reservation = reserve_new_index_file(&path).expect("reserve new index");
+        let foreign_path = dir.path().join("foreign.db");
+        let foreign_store =
+            SqliteIndexStore::open(&foreign_path, "/foreign/project").expect("open foreign index");
+        drop(foreign_store);
+        let foreign_bytes = fs::read(&foreign_path).expect("read foreign bytes");
+        let foreign_identity =
+            FileIdentity::from_path(&foreign_path).expect("foreign file identity");
+        assert_ne!(foreign_identity, reservation.identity);
+        assert!(verify_reserved_path(&path, &reservation).is_ok());
+
+        let replace_result = fs::rename(&foreign_path, &path);
+        #[cfg(windows)]
+        {
+            let error =
+                replace_result.expect_err("reservation handle must block replacement on Windows");
+            assert!(
+                matches!(error.raw_os_error(), Some(5) | Some(32)),
+                "expected access denied or sharing violation, got {error:?}"
+            );
+            assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
+            assert_eq!(fs::symlink_metadata(&path).unwrap().len(), 0);
+            let store = open_reserved_index(&path, "/project/vethal", &reservation)
+                .expect("open reserved index after blocked replacement");
+            assert_store_usable(&store);
+            assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
+        }
+        #[cfg(not(windows))]
+        {
+            replace_result.expect("replace reserved file on Unix");
+            let result = open_reserved_index(&path, "/project/vethal", &reservation);
+            assert!(
+                matches!(&result, Err(StoreError::Backend(_))),
+                "identity mismatch must reject replacement, got {:?}",
+                result.err()
+            );
+            assert_eq!(fs::read(&path).unwrap(), foreign_bytes);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repeated_operational_open_errors_do_not_create_new_sequences() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "operational-open-errors");
+        create_valid_index(&dir);
+        let before = fs::read(dir.db_path()).expect("read valid index");
+        let blocker = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.db_path())
+            .expect("hold database handle without sharing");
+
+        for attempt in 0..2 {
+            let result =
+                SqliteIndexStore::open_in_dir(dir.path(), "/project/vethal", dir.lock_path());
+            assert!(
+                matches!(&result, Err(StoreError::Backend(_))),
+                "attempt {attempt}: expected operational Backend error, got {:?}",
+                result.err()
+            );
+            assert!(!dir.path().join("index-v1-1.db").exists());
+            assert!(!dir.path().join("index-v1-2.db").exists());
+        }
+        drop(blocker);
+        assert_eq!(fs::read(dir.db_path()).unwrap(), before);
+        assert_eq!(index_db_names(dir.path()), vec!["index-v1.db"]);
     }
 
     #[cfg(windows)]
@@ -852,7 +1077,9 @@ mod tests {
         let target = dir.path().join("outside-target.db");
         let link = dir.path().join("index-v1-1.db");
         match std::os::windows::fs::symlink_file(&target, &link) {
-            Ok(()) => {}
+            Ok(()) => {
+                eprintln!("created dangling file symlink for recovery test");
+            }
             Err(error)
                 if error.kind() == std::io::ErrorKind::PermissionDenied
                     || error.raw_os_error() == Some(1314) =>

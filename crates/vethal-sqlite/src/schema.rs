@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use vethal_core::store::StoreError;
 
 use crate::error::map_sqlite;
@@ -92,16 +92,13 @@ fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
 }
 
 fn map_metadata_error(error: rusqlite::Error) -> StoreError {
-    match error.sqlite_error_code() {
-        Some(
-            ErrorCode::DatabaseBusy
-            | ErrorCode::DatabaseLocked
-            | ErrorCode::DiskFull
-            | ErrorCode::DatabaseCorrupt
-            | ErrorCode::NotADatabase
-            | ErrorCode::SystemIoFailure,
-        ) => map_sqlite(error),
-        _ => StoreError::Corrupted(format!("malformed index_meta: {error}")),
+    match &error {
+        rusqlite::Error::InvalidColumnType(..)
+        | rusqlite::Error::FromSqlConversionFailure(..)
+        | rusqlite::Error::Utf8Error(..) => {
+            StoreError::Corrupted(format!("malformed index_meta: {error}"))
+        }
+        _ => map_sqlite(error),
     }
 }
 
@@ -263,4 +260,55 @@ pub(crate) fn initialize_or_validate(
     insert_meta(&tx, project_root)?;
     tx.commit().map_err(map_sqlite)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+
+    fn sqlite_failure(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(ffi::Error::new(code), Some("simulated".to_string()))
+    }
+
+    #[test]
+    fn metadata_operational_errors_are_not_classified_as_corruption() {
+        for code in [
+            ffi::SQLITE_NOMEM,
+            ffi::SQLITE_INTERRUPT,
+            ffi::SQLITE_IOERR,
+            ffi::SQLITE_ERROR,
+        ] {
+            let mapped = map_metadata_error(sqlite_failure(code));
+            assert!(
+                matches!(mapped, StoreError::Backend(_)),
+                "code {code} must stay an operational backend error"
+            );
+        }
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_BUSY)),
+            StoreError::Busy
+        ));
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_FULL)),
+            StoreError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull
+        ));
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_CORRUPT)),
+            StoreError::Corrupted(_)
+        ));
+    }
+
+    #[test]
+    fn metadata_type_conversion_errors_are_classified_as_corruption() {
+        let wrong_type = rusqlite::Error::InvalidColumnType(
+            1,
+            "value".to_string(),
+            rusqlite::types::Type::Integer,
+        );
+        assert!(matches!(
+            map_metadata_error(wrong_type),
+            StoreError::Corrupted(_)
+        ));
+    }
 }
