@@ -2,6 +2,7 @@
 
 mod error;
 mod schema;
+mod search;
 mod store;
 
 pub use schema::{MIN_SQLITE_VERSION_NUMBER, SCHEMA_VERSION, SPLITTER_VERSION};

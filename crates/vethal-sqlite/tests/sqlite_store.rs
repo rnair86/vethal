@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Barrier};
 
 use rusqlite::params;
-use vethal_core::domain::{MatchTier, NameSearchResult, Scope};
+use vethal_core::domain::Scope;
 use vethal_core::store::{IndexStore, StoreError};
 use vethal_sqlite::{SCHEMA_VERSION, SPLITTER_VERSION, SqliteIndexStore};
 
@@ -510,30 +510,27 @@ fn first_replace_persists_file_outline_bodies_and_search_rows() {
     );
     assert!(chunks_fts_hits(&db_path, "\"helper_body\"").len() == 1);
 
-    let empty_names = store
+    let exact_names = store
         .find_name("Widget::new", &Scope::default(), 5, 5)
-        .expect("placeholder find_name");
+        .expect("find_name");
+    assert_eq!(exact_names.total_matches, 1);
     assert_eq!(
-        empty_names,
-        NameSearchResult {
-            tier: MatchTier::ExactFull,
-            total_matches: 0,
-            top_pieces: Vec::new(),
-            overflow: Vec::new(),
-            other_names: Vec::new(),
-            other_names_more: 0,
-        }
+        exact_names.top_pieces[0].info.symbol_name.as_deref(),
+        Some("Widget::new")
     );
-    assert!(
-        store
-            .search_words(&["widget".to_string()], &Scope::default(), 10)
-            .expect("placeholder search_words")
-            .is_empty()
+    assert_eq!(exact_names.top_pieces[0].code, pieces[0].code);
+    let word_matches = store
+        .search_words(&["widget".to_string()], &Scope::default(), 10)
+        .expect("search_words");
+    assert_eq!(word_matches.len(), 1);
+    assert_eq!(
+        word_matches[0].info.symbol_name.as_deref(),
+        Some("Widget::new")
     );
     assert!(
         store
             .search_words(&[], &Scope::default(), 10)
-            .expect("empty placeholder search_words")
+            .expect("empty search_words")
             .is_empty()
     );
 }
