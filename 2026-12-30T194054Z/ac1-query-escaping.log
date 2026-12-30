@@ -1,0 +1,17 @@
+$ cargo test --offline -p vethal-core query::tests
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/c71adf140b2539e4\out\vethal_core-c71adf140b2539e4.exe)
+
+running 8 tests
+test query::tests::empty_and_whitespace_terms_return_none ... ok
+test query::tests::internal_quotes_are_doubled ... ok
+test query::tests::internal_whitespace_stays_inside_the_quotes ... ok
+test query::tests::multiple_terms_join_with_spaces_and_drop_empty_terms ... ok
+test query::tests::search_operators_and_punctuation_are_quoted ... ok
+test query::tests::plain_and_code_names_are_wrapped_in_quotes ... ok
+test query::tests::terms_are_normalized_to_unicode_nfc ... ok
+test query::tests::nul_bytes_are_rejected_for_the_whole_query ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+exit_code=0
