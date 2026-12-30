@@ -4,10 +4,12 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Trims surrounding whitespace and NFC-normalizes one user-supplied term.
 ///
-/// Returns `None` when the term is empty after trimming.
+/// Returns `None` when the term is empty after trimming or contains a NUL byte.
+/// FTS5 receives SQLite text as a C string, so a NUL would truncate the quoted
+/// term and leave an unterminated string.
 pub fn normalize_query_term(term: &str) -> Option<String> {
     let trimmed = term.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
     }
     Some(trimmed.nfc().collect())
@@ -28,6 +30,9 @@ pub fn escape_fts5_term(term: &str) -> Option<String> {
 /// Calls [`escape_fts5_term`] for each term, drops empty terms, joins the
 /// escaped terms with single spaces, and returns `None` when no term remains.
 pub fn build_fts5_match_query(terms: &[String]) -> Option<String> {
+    if terms.iter().any(|term| term.contains('\0')) {
+        return None;
+    }
     let escaped: Vec<String> = terms
         .iter()
         .filter_map(|term| escape_fts5_term(term))
@@ -50,6 +55,18 @@ mod tests {
         assert_eq!(build_fts5_match_query(&[]), None);
         assert_eq!(
             build_fts5_match_query(&[String::new(), "   ".to_string(), "\t\n".to_string(),]),
+            None
+        );
+    }
+
+    #[test]
+    fn nul_bytes_are_rejected_for_the_whole_query() {
+        assert_eq!(normalize_query_term("foo\0bar"), None);
+        assert_eq!(escape_fts5_term("foo\0bar"), None);
+        assert_eq!(escape_fts5_term("  \0  "), None);
+        assert_eq!(build_fts5_match_query(&["foo\0bar".to_string()]), None);
+        assert_eq!(
+            build_fts5_match_query(&["valid".to_string(), "foo\0bar".to_string()]),
             None
         );
     }

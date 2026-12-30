@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Barrier};
 
 use vethal_core::domain::{FileRecord, MatchTier, Piece, PieceInfo, PieceInput, Scope};
 use vethal_core::store::IndexStore;
@@ -699,4 +700,212 @@ fn find_name_normalizes_query_to_nfc_for_exact_matching() {
         Some("caf\u{00e9}::run")
     );
     assert_eq!(result.top_pieces[0].code, "fn run() {}\n");
+}
+
+#[test]
+fn nul_bytes_return_no_matches_without_sqlite_errors() {
+    let dir = TestDir::new("search-nul");
+    let store = open_store(&dir);
+    seed_core_fixture(&store);
+    let scope = Scope::default();
+
+    assert!(
+        store
+            .search_words(&["foo\0bar".to_string()], &scope, 10)
+            .expect("NUL in words")
+            .is_empty()
+    );
+    assert!(
+        store
+            .search_words(
+                &["PolicyEngine".to_string(), "foo\0bar".to_string()],
+                &scope,
+                10,
+            )
+            .expect("NUL mixed with valid word")
+            .is_empty()
+    );
+
+    let exact = store.find_name("foo\0bar", &scope, 5, 5).expect("NUL name");
+    assert_eq!(exact.total_matches, 0);
+    assert!(exact.top_pieces.is_empty());
+
+    let partial = store
+        .find_name("PolicyEngine::\0evaluate", &scope, 5, 5)
+        .expect("NUL partial name");
+    assert_eq!(partial.total_matches, 0);
+    assert!(partial.top_pieces.is_empty());
+}
+
+#[test]
+fn find_name_reads_all_tiers_from_one_consistent_snapshot() {
+    let dir = TestDir::new("find-name-snapshot");
+    let store = Arc::new(open_store(&dir));
+    let rel = "src/race.rs";
+    let old_piece = piece(
+        rel,
+        Some("Race::target"),
+        "function",
+        1,
+        2,
+        "fn old_target() {}\n",
+        "Race target fn",
+    );
+    let new_piece = piece(
+        rel,
+        Some("target"),
+        "function",
+        1,
+        2,
+        "fn new_target() {}\n",
+        "target fn",
+    );
+    let old_code = old_piece.code.clone();
+    let new_code = new_piece.code.clone();
+    store
+        .replace_file(
+            &file_record(rel, "old", 1),
+            std::slice::from_ref(&old_piece),
+        )
+        .expect("seed old generation");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer_store = Arc::clone(&store);
+    let writer_barrier = Arc::clone(&barrier);
+    let writer_stop = Arc::clone(&stop);
+    let old_file = file_record(rel, "old", 1);
+    let new_file = file_record(rel, "new", 2);
+    let writer = std::thread::spawn(move || {
+        writer_barrier.wait();
+        for round in 0..600u32 {
+            let (file, input) = if round % 2 == 0 {
+                (&new_file, &new_piece)
+            } else {
+                (&old_file, &old_piece)
+            };
+            writer_store
+                .replace_file(file, std::slice::from_ref(input))
+                .expect("replace during concurrent find_name");
+        }
+        writer_stop.store(true, Ordering::Release);
+    });
+
+    barrier.wait();
+    let mut checks = 0usize;
+    while !stop.load(Ordering::Acquire) || checks < 50 {
+        let result = store
+            .find_name("target", &Scope::default(), 1, 0)
+            .expect("concurrent find_name");
+        assert_eq!(result.total_matches, 1, "one piece per generation");
+        assert_eq!(result.top_pieces.len(), 1);
+        let code = result.top_pieces[0].code.as_str();
+        match result.tier {
+            MatchTier::ExactFull => {
+                assert_eq!(code, new_code, "ExactFull must return the new generation")
+            }
+            MatchTier::ExactShort => {
+                assert_eq!(code, old_code, "ExactShort must return the old generation")
+            }
+            other => panic!("unexpected tier {other:?}"),
+        }
+        checks += 1;
+    }
+    writer.join().expect("writer thread finished");
+    assert!(checks >= 50);
+}
+
+#[test]
+fn find_name_overflow_does_not_require_code_bodies() {
+    let dir = TestDir::new("find-name-overflow-bodies");
+    let store = open_store(&dir);
+    let scope = Scope::default();
+    let shared_right = "src/shared_b.rs";
+    let shared_left = "src/shared_a.rs";
+    let shared_a = piece(
+        shared_left,
+        Some("Shared::share"),
+        "function",
+        1,
+        2,
+        "fn share_a() {}\n",
+        "shared share",
+    );
+    let shared_b_one = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        10,
+        11,
+        "fn share_b() {}\n",
+        "shared share",
+    );
+    let shared_b_two = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        30,
+        31,
+        "fn share_c() {}\n",
+        "shared share",
+    );
+    insert_file(
+        &store,
+        shared_right,
+        &[shared_b_one.clone(), shared_b_two.clone()],
+        "shared-b",
+    );
+    insert_file(
+        &store,
+        shared_left,
+        std::slice::from_ref(&shared_a),
+        "shared-a",
+    );
+
+    let conn = rusqlite::Connection::open(dir.db_path()).expect("open raw test connection");
+    let delete_body = |start_line: u32| {
+        let deleted = conn
+            .execute(
+                "DELETE FROM chunk_bodies
+                 WHERE chunk_id IN (
+                     SELECT c.chunk_id
+                     FROM chunks c
+                     JOIN files f ON f.file_id = c.file_id
+                     WHERE f.rel_path IN (?1, ?2) AND c.start_line = ?3
+                 )",
+                rusqlite::params![shared_left, shared_right, start_line],
+            )
+            .expect("delete code body");
+        assert_eq!(deleted, 1, "deleted body at line {start_line}");
+    };
+    delete_body(10);
+    delete_body(30);
+
+    let result = store
+        .find_name("share", &scope, 1, 2)
+        .expect("overflow without bodies");
+    assert_eq!(result.total_matches, 3);
+    assert_eq!(result.overflow.len(), 2);
+    assert_eq!(
+        result
+            .overflow
+            .iter()
+            .map(|info| info.start_line)
+            .collect::<Vec<_>>(),
+        vec![10, 30]
+    );
+    assert_eq!(
+        result.top_pieces[0].info.symbol_name.as_deref(),
+        Some("Shared::share")
+    );
+    assert_eq!(result.top_pieces[0].info.rel_path, shared_left);
+    assert_eq!(result.top_pieces[0].info.start_line, 1);
+
+    delete_body(1);
+    let no_code = store
+        .find_name("share", &scope, 0, 5)
+        .expect("metadata-only list without any bodies");
+    assert_eq!(no_code.total_matches, 3);
+    assert!(no_code.top_pieces.is_empty());
+    assert_eq!(no_code.overflow.len(), 3);
 }
