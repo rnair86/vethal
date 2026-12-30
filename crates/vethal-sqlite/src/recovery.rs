@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use vethal_core::store::StoreError;
 
 use crate::error::map_sqlite;
@@ -73,21 +73,17 @@ fn parse_index_file_name(name: &str) -> Option<u64> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    if digits.len() > 1 && digits.starts_with('0') {
-        return None;
-    }
     let sequence: u64 = digits.parse().ok()?;
     (sequence >= 1).then_some(sequence)
 }
 
 /// Finds the highest-sequence active index file for the current schema version.
-pub fn discover_active_index(project_dir: &Path) -> Option<(u64, PathBuf)> {
-    let entries = fs::read_dir(project_dir).ok()?;
+pub fn discover_active_index(project_dir: &Path) -> Result<Option<(u64, PathBuf)>, StoreError> {
+    let entries = fs::read_dir(project_dir).map_err(StoreError::Io)?;
     let mut candidates = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
+    for entry in entries {
+        let entry = entry.map_err(StoreError::Io)?;
+        let file_type = entry.file_type().map_err(StoreError::Io)?;
         if !file_type.is_file() {
             continue;
         }
@@ -100,9 +96,9 @@ pub fn discover_active_index(project_dir: &Path) -> Option<(u64, PathBuf)> {
         };
         candidates.push((sequence, entry.path()));
     }
-    candidates
+    Ok(candidates
         .into_iter()
-        .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)))
+        .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))))
 }
 
 #[derive(Debug)]
@@ -145,13 +141,7 @@ impl Drop for SyncLock {
     }
 }
 
-pub(crate) fn validate_index(path: &Path) -> Result<(), StoreError> {
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(map_sqlite)?;
-    schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+pub(crate) fn validate_connection(connection: &Connection) -> Result<(), StoreError> {
     let quick_check: String = connection
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
         .map_err(map_sqlite)?;
@@ -160,16 +150,30 @@ pub(crate) fn validate_index(path: &Path) -> Result<(), StoreError> {
             "PRAGMA quick_check reported: {quick_check}"
         )));
     }
-    schema::validate_existing(&connection)
+    schema::validate_existing(connection)
+}
+
+#[cfg(test)]
+pub(crate) fn validate_index(path: &Path) -> Result<(), StoreError> {
+    use rusqlite::OpenFlags;
+
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(map_sqlite)?;
+    schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+    validate_connection(&connection)
 }
 
 pub(crate) fn open_valid_active(path: &Path) -> Result<SqliteIndexStore, StoreError> {
-    validate_index(path)?;
-    SqliteIndexStore::open_existing(path)
+    SqliteIndexStore::open_existing_validated(path)
 }
 
 pub(crate) fn inspect_active_index(project_dir: &Path) -> Result<ActiveIndex, StoreError> {
-    let Some((sequence, path)) = discover_active_index(project_dir) else {
+    let Some((sequence, path)) = discover_active_index(project_dir)? else {
         return Ok(ActiveIndex::Absent);
     };
     match open_valid_active(&path) {
@@ -207,19 +211,50 @@ pub(crate) fn recover_to_next_sequence(
 }
 
 fn create_index_store(path: &Path, project_root: &str) -> Result<SqliteIndexStore, StoreError> {
-    create_index_store_with(path, |path| SqliteIndexStore::open(path, project_root))
+    create_index_store_with(path, |path| SqliteIndexStore::open_new(path, project_root))
 }
 
 fn create_index_store_with(
     path: &Path,
     create: impl FnOnce(&Path) -> Result<SqliteIndexStore, StoreError>,
 ) -> Result<SqliteIndexStore, StoreError> {
-    let existed = path.exists();
+    reserve_new_index_file(path)?;
     let result = create(path);
-    if result.is_err() && !existed {
+    if result.is_err() {
         remove_failed_index_files(path);
     }
     result
+}
+
+fn reserve_new_index_file(path: &Path) -> Result<(), StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {
+            return Err(StoreError::Backend(format!(
+                "index path already exists: {}",
+                path.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(StoreError::Io(error)),
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    match options.open(path) {
+        Ok(file) => {
+            drop(file);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(
+            StoreError::Backend(format!("index path already exists: {}", path.display())),
+        ),
+        Err(error) => Err(StoreError::Io(error)),
+    }
 }
 
 fn remove_failed_index_files(path: &Path) {
@@ -235,7 +270,6 @@ fn remove_failed_index_files(path: &Path) {
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
     use std::thread;
 
@@ -244,54 +278,7 @@ mod tests {
     use vethal_core::store::IndexStore;
 
     use crate::schema::SPLITTER_VERSION;
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDir {
-        path: PathBuf,
-    }
-
-    impl TestDir {
-        fn new(name: &str) -> Self {
-            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = target_test_root(&format!("{name}-{}-{id}", std::process::id()));
-            fs::create_dir_all(&path).expect("create test directory under target");
-            Self { path }
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
-        }
-
-        fn db_path(&self) -> PathBuf {
-            self.path.join("index-v1.db")
-        }
-
-        fn lock_path(&self) -> PathBuf {
-            self.path.join("sync.lock")
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-
-    fn target_test_root(name: &str) -> PathBuf {
-        let target = match std::env::var_os("CARGO_TARGET_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("..")
-                .join("target"),
-        };
-        let path = target
-            .join("test-data")
-            .join("vethal-sqlite-recovery-unit")
-            .join(name);
-        std::path::absolute(path).expect("test directory path is absolute")
-    }
+    use crate::test_support::TestDir;
 
     fn meta_map(db_path: &Path) -> std::collections::BTreeMap<String, String> {
         let conn = Connection::open(db_path).expect("open raw test connection");
@@ -336,7 +323,7 @@ mod tests {
         );
     }
 
-    fn assert_store_usable(store: &SqliteIndexStore) {
+    fn demo_file_and_piece() -> (FileRecord, PieceInput) {
         let file = FileRecord {
             rel_path: "src/lib.rs".to_string(),
             sha256: "a".repeat(64),
@@ -363,6 +350,11 @@ mod tests {
             code: "fn demo() {}\n".to_string(),
             tokenized_code: "fn demo".to_string(),
         };
+        (file, piece)
+    }
+
+    fn assert_store_usable(store: &SqliteIndexStore) {
+        let (file, piece) = demo_file_and_piece();
 
         store
             .replace_file(&file, std::slice::from_ref(&piece))
@@ -401,44 +393,82 @@ mod tests {
         assert_eq!(index_file_name(42), "index-v1-42.db");
         assert_eq!(parse_index_file_name("index-v1.db"), Some(0));
         assert_eq!(parse_index_file_name("index-v1-7.db"), Some(7));
+        assert_eq!(parse_index_file_name("index-v1-01.db"), Some(1));
         assert_eq!(parse_index_file_name("index-v1-0.db"), None);
-        assert_eq!(parse_index_file_name("index-v1-01.db"), None);
+        assert_eq!(parse_index_file_name("index-v1-00.db"), None);
         assert_eq!(parse_index_file_name("index-v1-abc.db"), None);
         assert_eq!(parse_index_file_name("index-v2.db"), None);
         assert_eq!(parse_index_file_name("index-v1-2.db-wal"), None);
 
-        let dir = TestDir::new("discovery");
-        assert_eq!(discover_active_index(dir.path()), None);
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "discovery");
+        assert_eq!(discover_active_index(dir.path()).unwrap(), None);
 
         fs::write(dir.path().join("index-v2.db"), b"other version").unwrap();
         fs::write(dir.path().join("index-v1-3.db-wal"), b"sidecar").unwrap();
-        fs::write(dir.path().join("index-v1-01.db"), b"leading zero").unwrap();
-        assert_eq!(discover_active_index(dir.path()), None);
+        fs::write(dir.path().join("index-v1-0.db"), b"zero").unwrap();
+        fs::write(dir.path().join("index-v1-00.db"), b"zero padded").unwrap();
+        assert_eq!(discover_active_index(dir.path()).unwrap(), None);
 
         fs::write(dir.path().join("index-v1.db"), b"base").unwrap();
+        fs::write(dir.path().join("index-v1-01.db"), b"leading zero").unwrap();
+        assert_eq!(
+            discover_active_index(dir.path()).unwrap(),
+            Some((1, dir.path().join("index-v1-01.db")))
+        );
+        fs::write(dir.path().join("index-v1-1.db"), b"one").unwrap();
+        assert_eq!(
+            discover_active_index(dir.path()).unwrap(),
+            Some((1, dir.path().join("index-v1-1.db")))
+        );
         fs::write(dir.path().join("index-v1-2.db"), b"two").unwrap();
         fs::write(dir.path().join("index-v1-10.db"), b"ten").unwrap();
         fs::create_dir(dir.path().join("index-v1-99.db")).unwrap();
 
         assert_eq!(
-            discover_active_index(dir.path()),
+            discover_active_index(dir.path()).unwrap(),
             Some((10, dir.path().join("index-v1-10.db")))
         );
         fs::remove_file(dir.path().join("index-v1-10.db")).unwrap();
         assert_eq!(
-            discover_active_index(dir.path()),
+            discover_active_index(dir.path()).unwrap(),
             Some((2, dir.path().join("index-v1-2.db")))
         );
         fs::remove_file(dir.path().join("index-v1-2.db")).unwrap();
         assert_eq!(
-            discover_active_index(dir.path()),
+            discover_active_index(dir.path()).unwrap(),
+            Some((1, dir.path().join("index-v1-1.db")))
+        );
+        fs::remove_file(dir.path().join("index-v1-1.db")).unwrap();
+        assert_eq!(
+            discover_active_index(dir.path()).unwrap(),
+            Some((1, dir.path().join("index-v1-01.db")))
+        );
+        fs::remove_file(dir.path().join("index-v1-01.db")).unwrap();
+        assert_eq!(
+            discover_active_index(dir.path()).unwrap(),
             Some((0, dir.path().join("index-v1.db")))
         );
     }
 
     #[test]
+    fn discovery_propagates_directory_read_errors() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "discovery-errors");
+        let missing = dir.path().join("missing");
+        assert!(matches!(
+            discover_active_index(&missing),
+            Err(StoreError::Io(_))
+        ));
+        let file = dir.path().join("not-a-directory.txt");
+        fs::write(&file, b"content").unwrap();
+        assert!(matches!(
+            discover_active_index(&file),
+            Err(StoreError::Io(_))
+        ));
+    }
+
+    #[test]
     fn fresh_project_dir_creates_base_index_without_reporting_recovery() {
-        let dir = TestDir::new("fresh-project");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "fresh-project");
         let project_dir = dir.path().join("project");
 
         let outcome = SqliteIndexStore::open_in_dir(
@@ -468,7 +498,7 @@ mod tests {
 
     #[test]
     fn valid_index_opens_directly_without_creating_another_file() {
-        let dir = TestDir::new("happy-path");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "happy-path");
         create_valid_index(&dir);
         let before = fs::read(dir.db_path()).expect("read valid index");
 
@@ -485,34 +515,9 @@ mod tests {
 
     #[test]
     fn open_in_dir_opens_valid_index_with_uncheckpointed_wal_from_another_store() {
-        let dir = TestDir::new("valid-with-wal");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "valid-with-wal");
         let store = SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open writer");
-        let file = FileRecord {
-            rel_path: "src/lib.rs".to_string(),
-            sha256: "a".repeat(64),
-            size: 12,
-            mtime_ns: 1_700_000_000_000_000_000,
-            language: Some("Rust".to_string()),
-            generated: false,
-            indexed_at: 1_700_000_001,
-        };
-        let piece = PieceInput {
-            info: PieceInfo {
-                rel_path: "src/lib.rs".to_string(),
-                symbol_name: Some("demo".to_string()),
-                symbol_tail: Some("demo".to_string()),
-                trait_name: None,
-                chunk_kind: "function".to_string(),
-                start_line: 1,
-                end_line: 1,
-                def_line: Some(1),
-                part: None,
-                part_count: None,
-                token_count: 4,
-            },
-            code: "fn demo() {}\n".to_string(),
-            tokenized_code: "fn demo".to_string(),
-        };
+        let (file, piece) = demo_file_and_piece();
         store
             .replace_file(&file, std::slice::from_ref(&piece))
             .expect("write through WAL");
@@ -528,7 +533,7 @@ mod tests {
 
     #[test]
     fn raw_open_classifies_corrupt_database_as_corrupted() {
-        let dir = TestDir::new("raw-open-classification");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "raw-open-classification");
         fs::write(dir.db_path(), b"this is not a sqlite database").unwrap();
 
         let result = SqliteIndexStore::open(dir.db_path(), "/project/vethal");
@@ -541,7 +546,7 @@ mod tests {
 
     #[test]
     fn validation_classifies_valid_corrupt_missing_and_mismatched_indexes() {
-        let dir = TestDir::new("validation");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "validation");
         create_valid_index(&dir);
         assert!(validate_index(&dir.db_path()).is_ok());
 
@@ -567,7 +572,7 @@ mod tests {
             Err(StoreError::Corrupted(_))
         ));
 
-        let garbage_dir = TestDir::new("validation-garbage");
+        let garbage_dir = TestDir::new("vethal-sqlite-recovery-unit", "validation-garbage");
         fs::write(garbage_dir.db_path(), b"this is not a sqlite database").unwrap();
         assert!(matches!(
             validate_index(&garbage_dir.db_path()),
@@ -581,8 +586,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_index_meta_columns_are_corruption_and_trigger_recovery() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "malformed-meta");
+        create_valid_index(&dir);
+        let conn = Connection::open(dir.db_path()).expect("raw connection");
+        conn.execute_batch(
+            "DROP TABLE index_meta;
+             CREATE TABLE index_meta (key TEXT PRIMARY KEY);",
+        )
+        .expect("replace index_meta with malformed columns");
+        drop(conn);
+
+        assert!(matches!(
+            validate_index(&dir.db_path()),
+            Err(StoreError::Corrupted(_))
+        ));
+        assert!(matches!(
+            SqliteIndexStore::open(dir.db_path(), "/project/vethal"),
+            Err(StoreError::Corrupted(_))
+        ));
+        let malformed_bytes = fs::read(dir.db_path()).expect("read malformed index bytes");
+
+        let outcome = SqliteIndexStore::open_in_dir(dir.path(), "/project/vethal", dir.lock_path())
+            .expect("recover malformed metadata");
+        assert!(outcome.recovered());
+        assert_eq!(outcome.index_path(), dir.path().join("index-v1-1.db"));
+        assert_eq!(fs::read(dir.db_path()).unwrap(), malformed_bytes);
+        assert_current_meta(&dir.path().join("index-v1-1.db"), "/project/vethal");
+    }
+
+    #[test]
     fn validation_runs_quick_check_on_data_pages_while_metadata_stays_intact() {
-        let dir = TestDir::new("quick-check");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "quick-check");
         create_valid_index(&dir);
         let conn = Connection::open(dir.db_path()).expect("raw connection");
         conn.execute_batch(
@@ -619,7 +654,7 @@ mod tests {
 
     #[test]
     fn mismatched_splitter_version_recovers_once_and_preserves_old_index() {
-        let dir = TestDir::new("splitter-mismatch");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "splitter-mismatch");
         create_valid_index(&dir);
         set_meta(&dir.db_path(), "splitter_version", "999");
         let old_bytes = fs::read(dir.db_path()).expect("read old index bytes");
@@ -654,7 +689,7 @@ mod tests {
 
     #[test]
     fn mismatched_schema_version_recovers_to_next_sequence() {
-        let dir = TestDir::new("schema-mismatch");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "schema-mismatch");
         create_valid_index(&dir);
         set_meta(&dir.db_path(), "schema_version", "999");
         let old_bytes = fs::read(dir.db_path()).expect("read old index bytes");
@@ -671,7 +706,7 @@ mod tests {
 
     #[test]
     fn corrupt_index_recovers_into_new_sequence_and_keeps_original_file() {
-        let dir = TestDir::new("corrupt-recovery");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "corrupt-recovery");
         create_valid_index(&dir);
         let corrupt = vec![0xAB; 4096];
         fs::write(dir.db_path(), &corrupt).expect("damage index-v1.db");
@@ -699,7 +734,7 @@ mod tests {
 
     #[test]
     fn corrupt_newest_sequence_creates_the_next_sequence_and_leaves_old_files() {
-        let dir = TestDir::new("corrupt-newest");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "corrupt-newest");
         create_valid_index(&dir);
         drop(SqliteIndexStore::open(dir.path().join("index-v1-1.db"), "/project/vethal").unwrap());
         fs::write(dir.path().join("index-v1-2.db"), b"newest is corrupt").unwrap();
@@ -729,7 +764,7 @@ mod tests {
 
     #[test]
     fn failed_recovery_creation_keeps_the_corrupt_index_unchanged_and_reports_error() {
-        let dir = TestDir::new("failed-recovery");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "failed-recovery");
         let corrupt = b"corrupt index bytes".to_vec();
         fs::write(dir.db_path(), &corrupt).unwrap();
         fs::create_dir(dir.path().join("index-v1-1.db")).unwrap();
@@ -754,7 +789,7 @@ mod tests {
 
     #[test]
     fn failed_new_file_creation_removes_partial_files_and_keeps_old_index() {
-        let dir = TestDir::new("cleanup-partial-new-file");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "cleanup-partial-new-file");
         let old = b"old corrupt index".to_vec();
         fs::write(dir.db_path(), &old).unwrap();
         let new_path = dir.path().join("index-v1-1.db");
@@ -793,12 +828,64 @@ mod tests {
     }
 
     #[test]
+    fn reserve_new_index_file_rejects_existing_entries_without_touching_them() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "reserve-existing");
+        let existing = dir.path().join("existing-index.db");
+        fs::write(&existing, b"keep existing bytes").unwrap();
+        let result = reserve_new_index_file(&existing);
+        assert!(matches!(result, Err(StoreError::Backend(_))));
+        assert_eq!(fs::read(&existing).unwrap(), b"keep existing bytes");
+
+        let directory = dir.path().join("directory-index.db");
+        fs::create_dir(&directory).unwrap();
+        let result = reserve_new_index_file(&directory);
+        assert!(matches!(result, Err(StoreError::Backend(_))));
+        assert!(directory.is_dir());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_rejects_dangling_next_index_symlink_without_creating_target() {
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "dangling-symlink");
+        let corrupt = b"corrupt base index".to_vec();
+        fs::write(dir.db_path(), &corrupt).unwrap();
+        let target = dir.path().join("outside-target.db");
+        let link = dir.path().join("index-v1-1.db");
+        match std::os::windows::fs::symlink_file(&target, &link) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(1314) =>
+            {
+                eprintln!("skipping symlink test: Windows denied file symlink creation: {error}");
+                return;
+            }
+            Err(error) => panic!("failed to create file symlink: {error}"),
+        }
+
+        let result = SqliteIndexStore::open_in_dir(dir.path(), "/project/vethal", dir.lock_path());
+        assert!(
+            result.is_err(),
+            "existing symlink at the next index path must be rejected"
+        );
+        assert!(
+            !target.exists(),
+            "recovery must not create the symlink target outside the project dir"
+        );
+        assert!(
+            fs::symlink_metadata(&link).is_ok(),
+            "the symlink entry must remain untouched"
+        );
+        assert_eq!(fs::read(dir.db_path()).unwrap(), corrupt);
+    }
+
+    #[test]
     fn sync_lock_times_out_as_busy_and_retries_after_release() {
-        let dir = TestDir::new("lock");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "lock");
         let lock_path = dir.lock_path();
         let held =
             SyncLock::acquire_with_timeout(&lock_path, Duration::from_secs(1)).expect("first lock");
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let result = SyncLock::acquire_with_timeout(&lock_path, Duration::from_millis(40));
         assert!(matches!(result, Err(StoreError::Busy)), "got {result:?}");
         assert!(started.elapsed() >= Duration::from_millis(30));
@@ -815,7 +902,7 @@ mod tests {
 
     #[test]
     fn recovery_waits_for_the_sync_lock_before_creating_a_sequence() {
-        let dir = TestDir::new("recovery-waits-for-lock");
+        let dir = TestDir::new("vethal-sqlite-recovery-unit", "recovery-waits-for-lock");
         let corrupt = b"corrupt while locked".to_vec();
         fs::write(dir.db_path(), &corrupt).unwrap();
         let lock_path = dir.lock_path();

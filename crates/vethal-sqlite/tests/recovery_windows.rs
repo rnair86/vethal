@@ -8,62 +8,24 @@ use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use vethal_core::store::IndexStore;
 use vethal_sqlite::{SqliteIndexStore, discover_active_index};
 
+mod support;
+use support::TestDir;
+
 const HELPER_ENV: &str = "VETHAL_RECOVERY_HELPER";
 const HELPER_TEST: &str = "recovery_helper_entry";
-
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = target_test_root(&format!("{name}-{}-{id}", std::process::id()));
-        fs::create_dir_all(&path).expect("create test directory under target");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn target_test_root(name: &str) -> PathBuf {
-    let target = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("target"),
-    };
-    let path = target
-        .join("test-data")
-        .join("vethal-sqlite-recovery")
-        .join(name);
-    std::path::absolute(path).expect("test directory path is absolute")
-}
+const TEST_NAMESPACE: &str = "vethal-sqlite-recovery";
 
 #[test]
 fn corrupt_index_held_open_by_process_recovers_without_sharing_violation() {
-    let dir = TestDir::new("open-handle-recovery");
+    let dir = TestDir::new(TEST_NAMESPACE, "open-handle-recovery");
     let project_dir = dir.path();
     let old_path = project_dir.join("index-v1.db");
-    let lock_path = project_dir.join("sync.lock");
     let corrupt = b"not a sqlite database; process A keeps this corrupt index open".to_vec();
     fs::write(&old_path, &corrupt).expect("write corrupt index");
 
@@ -98,20 +60,7 @@ fn corrupt_index_held_open_by_process_recovers_without_sharing_violation() {
     }
 
     let b_result = project_dir.join("process-b.result");
-    let mut process_b = HelperProcess::spawn(
-        "process-b",
-        project_dir,
-        "open",
-        &[
-            ("VETHAL_RECOVERY_DIR", project_dir.display().to_string()),
-            ("VETHAL_RECOVERY_LOCK", lock_path.display().to_string()),
-            (
-                "VETHAL_RECOVERY_PROJECT_ROOT",
-                "/project/vethal".to_string(),
-            ),
-            ("VETHAL_RECOVERY_RESULT", b_result.display().to_string()),
-        ],
-    );
+    let mut process_b = spawn_open("process-b", project_dir, &b_result, &[]);
     process_b.wait_for_success(Duration::from_secs(20));
     let b = read_open_result(&b_result);
     assert!(b.recovered, "process B must report recovery");
@@ -123,25 +72,12 @@ fn corrupt_index_held_open_by_process_recovers_without_sharing_violation() {
         "old corrupt index must remain untouched"
     );
     assert_eq!(
-        discover_active_index(project_dir),
+        discover_active_index(project_dir).expect("discover active index"),
         Some((1, project_dir.join("index-v1-1.db")))
     );
 
     let c_result = project_dir.join("process-c.result");
-    let mut process_c = HelperProcess::spawn(
-        "process-c",
-        project_dir,
-        "open",
-        &[
-            ("VETHAL_RECOVERY_DIR", project_dir.display().to_string()),
-            ("VETHAL_RECOVERY_LOCK", lock_path.display().to_string()),
-            (
-                "VETHAL_RECOVERY_PROJECT_ROOT",
-                "/project/vethal".to_string(),
-            ),
-            ("VETHAL_RECOVERY_RESULT", c_result.display().to_string()),
-        ],
-    );
+    let mut process_c = spawn_open("process-c", project_dir, &c_result, &[]);
     process_c.wait_for_success(Duration::from_secs(20));
     let c = read_open_result(&c_result);
     assert!(
@@ -163,10 +99,9 @@ fn corrupt_index_held_open_by_process_recovers_without_sharing_violation() {
 
 #[test]
 fn competing_recovery_processes_create_only_one_new_sequenced_file() {
-    let dir = TestDir::new("competing-recovery");
+    let dir = TestDir::new(TEST_NAMESPACE, "competing-recovery");
     let project_dir = dir.path();
     let old_path = project_dir.join("index-v1.db");
-    let lock_path = project_dir.join("sync.lock");
     let corrupt = b"corrupt index opened by competing processes".to_vec();
     fs::write(&old_path, &corrupt).expect("write corrupt index");
     let start = project_dir.join("start");
@@ -177,20 +112,13 @@ fn competing_recovery_processes_create_only_one_new_sequenced_file() {
         let ready = project_dir.join(format!("ready-{index}"));
         let result_path = project_dir.join(format!("result-{index}"));
         result_paths.push(result_path.clone());
-        let helper = HelperProcess::spawn(
+        let helper = spawn_open(
             &format!("competing-{index}"),
             project_dir,
-            "open",
+            &result_path,
             &[
-                ("VETHAL_RECOVERY_DIR", project_dir.display().to_string()),
-                ("VETHAL_RECOVERY_LOCK", lock_path.display().to_string()),
-                (
-                    "VETHAL_RECOVERY_PROJECT_ROOT",
-                    "/project/vethal".to_string(),
-                ),
-                ("VETHAL_RECOVERY_RESULT", result_path.display().to_string()),
-                ("VETHAL_RECOVERY_READY", ready.display().to_string()),
-                ("VETHAL_RECOVERY_START", start.display().to_string()),
+                ("VETHAL_RECOVERY_READY", ready.as_path()),
+                ("VETHAL_RECOVERY_START", start.as_path()),
             ],
         );
         helpers.push((helper, ready));
@@ -232,7 +160,7 @@ fn competing_recovery_processes_create_only_one_new_sequenced_file() {
 
 #[test]
 fn recovery_waits_for_os_sync_lock_held_by_another_process() {
-    let dir = TestDir::new("lock-wait-recovery");
+    let dir = TestDir::new(TEST_NAMESPACE, "lock-wait-recovery");
     let project_dir = dir.path();
     let old_path = project_dir.join("index-v1.db");
     let lock_path = project_dir.join("sync.lock");
@@ -255,23 +183,11 @@ fn recovery_waits_for_os_sync_lock_held_by_another_process() {
 
     let waiter_ready = project_dir.join("waiter.ready");
     let waiter_result = project_dir.join("waiter.result");
-    let mut waiter = HelperProcess::spawn(
+    let mut waiter = spawn_open(
         "lock-waiter",
         project_dir,
-        "open",
-        &[
-            ("VETHAL_RECOVERY_DIR", project_dir.display().to_string()),
-            ("VETHAL_RECOVERY_LOCK", lock_path.display().to_string()),
-            (
-                "VETHAL_RECOVERY_PROJECT_ROOT",
-                "/project/vethal".to_string(),
-            ),
-            (
-                "VETHAL_RECOVERY_RESULT",
-                waiter_result.display().to_string(),
-            ),
-            ("VETHAL_RECOVERY_READY", waiter_ready.display().to_string()),
-        ],
+        &waiter_result,
+        &[("VETHAL_RECOVERY_READY", waiter_ready.as_path())],
     );
     wait_for_path(&waiter_ready, Duration::from_secs(10), "waiter ready");
     thread::sleep(Duration::from_millis(300));
@@ -299,6 +215,30 @@ fn recovery_waits_for_os_sync_lock_held_by_another_process() {
         index_db_names(project_dir),
         vec!["index-v1-1.db", "index-v1.db"]
     );
+}
+
+fn spawn_open(
+    label: &str,
+    project_dir: &Path,
+    result_path: &Path,
+    markers: &[(&str, &Path)],
+) -> HelperProcess {
+    let mut envs = vec![
+        ("VETHAL_RECOVERY_DIR", project_dir.display().to_string()),
+        (
+            "VETHAL_RECOVERY_LOCK",
+            project_dir.join("sync.lock").display().to_string(),
+        ),
+        (
+            "VETHAL_RECOVERY_PROJECT_ROOT",
+            "/project/vethal".to_string(),
+        ),
+        ("VETHAL_RECOVERY_RESULT", result_path.display().to_string()),
+    ];
+    for (key, path) in markers {
+        envs.push((key, path.display().to_string()));
+    }
+    HelperProcess::spawn(label, project_dir, "open", &envs)
 }
 
 #[test]

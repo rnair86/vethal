@@ -10,7 +10,9 @@ use vethal_core::store::{IndexStore, StoreError};
 use vethal_sqlite::{SCHEMA_VERSION, SPLITTER_VERSION, SqliteIndexStore};
 
 mod common;
+mod support;
 use common::*;
+use support::TestDir;
 
 fn meta_map(db_path: &Path) -> BTreeMap<String, String> {
     let conn = raw_conn(db_path);
@@ -25,9 +27,9 @@ fn meta_map(db_path: &Path) -> BTreeMap<String, String> {
 
 #[test]
 fn schema_and_metadata_match_the_design() {
-    let dir = TestDir::new("schema");
+    let dir = TestDir::new("vethal-sqlite", "schema");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     let conn = raw_conn(&db_path);
     let tables: BTreeSet<String> = conn
@@ -103,7 +105,7 @@ fn schema_and_metadata_match_the_design() {
 
 #[test]
 fn reopen_preserves_existing_index_and_metadata() {
-    let dir = TestDir::new("reopen");
+    let dir = TestDir::new("vethal-sqlite", "reopen");
     let file = file_record("src/lib.rs", "reopen", 10);
     let pieces = vec![piece(
         "src/lib.rs",
@@ -127,7 +129,7 @@ fn reopen_preserves_existing_index_and_metadata() {
         infos(&pieces)
     );
     assert_eq!(
-        meta_map(&dir.db_path())
+        meta_map(&dir.path().join("index-v1.db"))
             .get("project_root")
             .map(String::as_str),
         Some("/project/vethal")
@@ -136,8 +138,8 @@ fn reopen_preserves_existing_index_and_metadata() {
 
 #[test]
 fn reopen_with_different_project_root_preserves_existing_meta() {
-    let dir = TestDir::new("meta-preserve-root");
-    let db_path = dir.db_path();
+    let dir = TestDir::new("vethal-sqlite", "meta-preserve-root");
+    let db_path = dir.path().join("index-v1.db");
     {
         let _store = SqliteIndexStore::open(&db_path, "/project/vethal").expect("open new store");
     }
@@ -164,8 +166,8 @@ fn reopen_with_different_project_root_preserves_existing_meta() {
 
 #[test]
 fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta() {
-    let dir = TestDir::new("meta-version-mismatch");
-    let db_path = dir.db_path();
+    let dir = TestDir::new("vethal-sqlite", "meta-version-mismatch");
+    let db_path = dir.path().join("index-v1.db");
     {
         let _store = open_store(&dir);
     }
@@ -245,8 +247,8 @@ fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta()
 
 #[test]
 fn open_rejects_valid_metadata_when_a_required_table_is_missing() {
-    let dir = TestDir::new("meta-missing-table");
-    let db_path = dir.db_path();
+    let dir = TestDir::new("vethal-sqlite", "meta-missing-table");
+    let db_path = dir.path().join("index-v1.db");
     {
         let _store = open_store(&dir);
     }
@@ -276,17 +278,17 @@ fn open_rejects_valid_metadata_when_a_required_table_is_missing() {
 
 #[test]
 fn open_rejects_missing_or_empty_meta_when_any_index_table_exists() {
-    let dir_missing = TestDir::new("meta-missing-partial-tables");
-    let conn = raw_conn(&dir_missing.db_path());
+    let dir_missing = TestDir::new("vethal-sqlite", "meta-missing-partial-tables");
+    let conn = raw_conn(&dir_missing.path().join("index-v1.db"));
     conn.execute("CREATE TABLE files (file_id INTEGER PRIMARY KEY)", [])
         .expect("create partial files table");
     drop(conn);
-    let result = SqliteIndexStore::open(dir_missing.db_path(), "/project/vethal");
+    let result = SqliteIndexStore::open(dir_missing.path().join("index-v1.db"), "/project/vethal");
     assert!(
         matches!(result, Err(StoreError::Corrupted(_))),
         "missing index_meta with only files table must be corruption"
     );
-    let conn = raw_conn(&dir_missing.db_path());
+    let conn = raw_conn(&dir_missing.path().join("index-v1.db"));
     let tables: BTreeSet<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .expect("prepare table query")
@@ -298,20 +300,20 @@ fn open_rejects_missing_or_empty_meta_when_any_index_table_exists() {
     assert!(!tables.contains("chunks"));
     drop(conn);
 
-    let dir_empty = TestDir::new("meta-empty-partial-tables");
-    let conn = raw_conn(&dir_empty.db_path());
+    let dir_empty = TestDir::new("vethal-sqlite", "meta-empty-partial-tables");
+    let conn = raw_conn(&dir_empty.path().join("index-v1.db"));
     conn.execute_batch(
         "CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE files (file_id INTEGER PRIMARY KEY);",
     )
     .expect("create empty meta and partial files table");
     drop(conn);
-    let result = SqliteIndexStore::open(dir_empty.db_path(), "/project/vethal");
+    let result = SqliteIndexStore::open(dir_empty.path().join("index-v1.db"), "/project/vethal");
     assert!(
         matches!(result, Err(StoreError::Corrupted(_))),
         "empty index_meta with files table must be corruption"
     );
-    let conn = raw_conn(&dir_empty.db_path());
+    let conn = raw_conn(&dir_empty.path().join("index-v1.db"));
     let tables: BTreeSet<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .expect("prepare table query")
@@ -329,8 +331,8 @@ fn open_rejects_missing_or_empty_meta_when_any_index_table_exists() {
 
 #[test]
 fn concurrent_open_of_fresh_database_creates_one_complete_metadata_set() {
-    let dir = TestDir::new("concurrent-open");
-    let db_path = dir.db_path();
+    let dir = TestDir::new("vethal-sqlite", "concurrent-open");
+    let db_path = dir.path().join("index-v1.db");
     let barrier = Arc::new(Barrier::new(2));
     let mut handles = Vec::new();
     for _ in 0..2 {
@@ -364,8 +366,8 @@ fn concurrent_open_of_fresh_database_creates_one_complete_metadata_set() {
 
 #[test]
 fn failed_metadata_insert_rolls_back_schema_creation() {
-    let dir = TestDir::new("meta-insert-rollback");
-    let db_path = dir.db_path();
+    let dir = TestDir::new("vethal-sqlite", "meta-insert-rollback");
+    let db_path = dir.path().join("index-v1.db");
     let conn = raw_conn(&db_path);
     conn.execute_batch(
         "CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -404,9 +406,9 @@ fn failed_metadata_insert_rolls_back_schema_creation() {
 
 #[test]
 fn first_replace_persists_file_outline_bodies_and_search_rows() {
-    let dir = TestDir::new("first-insert");
+    let dir = TestDir::new("vethal-sqlite", "first-insert");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     let file = file_record("src/lib.rs", "one", 100);
     let pieces = vec![
@@ -537,9 +539,9 @@ fn first_replace_persists_file_outline_bodies_and_search_rows() {
 
 #[test]
 fn remove_file_cleans_rows_and_missing_path_is_noop() {
-    let dir = TestDir::new("remove");
+    let dir = TestDir::new("vethal-sqlite", "remove");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     let file = file_record("src/lib.rs", "remove", 100);
     let pieces = vec![
@@ -587,9 +589,9 @@ fn remove_file_cleans_rows_and_missing_path_is_noop() {
 
 #[test]
 fn replace_with_empty_pieces_clears_piece_and_fts_rows() {
-    let dir = TestDir::new("empty-pieces");
+    let dir = TestDir::new("vethal-sqlite", "empty-pieces");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/empty.rs";
     let pieces = vec![
         piece(
@@ -623,9 +625,9 @@ fn replace_with_empty_pieces_clears_piece_and_fts_rows() {
 
 #[test]
 fn failed_first_insert_rolls_back_everything() {
-    let dir = TestDir::new("rollback-insert");
+    let dir = TestDir::new("vethal-sqlite", "rollback-insert");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     let conn = raw_conn(&db_path);
     conn.execute_batch(

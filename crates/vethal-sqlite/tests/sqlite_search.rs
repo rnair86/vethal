@@ -1,52 +1,17 @@
 //! SQLite integration tests for safe FTS5 search queries.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
 use vethal_core::domain::{FileRecord, MatchTier, Piece, PieceInfo, PieceInput, Scope};
 use vethal_core::store::IndexStore;
 use vethal_sqlite::SqliteIndexStore;
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let target = match std::env::var_os("CARGO_TARGET_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("..")
-                .join("target"),
-        };
-        let path = target
-            .join("test-data")
-            .join("vethal-sqlite")
-            .join(format!("{name}-{}-{id}", std::process::id()));
-        let path = std::path::absolute(path).expect("test directory path is absolute");
-        fs::create_dir_all(&path).expect("create test directory under target");
-        Self { path }
-    }
-
-    fn db_path(&self) -> PathBuf {
-        self.path.join("index-v1.db")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
+mod support;
+use support::TestDir;
 
 fn open_store(dir: &TestDir) -> SqliteIndexStore {
-    SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open SQLite store")
+    SqliteIndexStore::open(dir.path().join("index-v1.db"), "/project/vethal")
+        .expect("open SQLite store")
 }
 
 fn file_record(rel_path: &str, marker: &str, indexed_at: i64) -> FileRecord {
@@ -235,7 +200,7 @@ fn seed_core_fixture(store: &SqliteIndexStore) -> CoreFixture {
 
 #[test]
 fn search_words_escapes_punctuation_and_returns_code() {
-    let dir = TestDir::new("search-words-escape");
+    let dir = TestDir::new("vethal-sqlite", "search-words-escape");
     let store = open_store(&dir);
     let fixture = seed_core_fixture(&store);
     let scope = Scope::default();
@@ -283,7 +248,7 @@ fn search_words_escapes_punctuation_and_returns_code() {
 
 #[test]
 fn search_words_returns_empty_for_empty_terms_whitespace_or_zero_limit() {
-    let dir = TestDir::new("search-words-empty");
+    let dir = TestDir::new("vethal-sqlite", "search-words-empty");
     let store = open_store(&dir);
     seed_core_fixture(&store);
     let scope = Scope::default();
@@ -308,7 +273,7 @@ fn search_words_returns_empty_for_empty_terms_whitespace_or_zero_limit() {
 
 #[test]
 fn search_words_orders_by_bm25_weights_then_path_and_line() {
-    let dir = TestDir::new("search-words-order");
+    let dir = TestDir::new("vethal-sqlite", "search-words-order");
     let store = open_store(&dir);
 
     let path_rel = "src/needle.rs";
@@ -395,7 +360,7 @@ fn search_words_orders_by_bm25_weights_then_path_and_line() {
 
 #[test]
 fn search_words_applies_limit_path_prefix_and_nfc_normalization() {
-    let dir = TestDir::new("search-words-scope");
+    let dir = TestDir::new("vethal-sqlite", "search-words-scope");
     let store = open_store(&dir);
     seed_core_fixture(&store);
 
@@ -470,7 +435,7 @@ fn search_words_applies_limit_path_prefix_and_nfc_normalization() {
 
 #[test]
 fn find_name_tiers_stop_at_first_match_and_skip_short_trigram() {
-    let dir = TestDir::new("find-name-tiers");
+    let dir = TestDir::new("vethal-sqlite", "find-name-tiers");
     let store = open_store(&dir);
     let fixture = seed_core_fixture(&store);
     let scope = Scope::default();
@@ -542,7 +507,7 @@ fn find_name_tiers_stop_at_first_match_and_skip_short_trigram() {
 
 #[test]
 fn find_name_handles_quotes_punctuation_and_operators_without_syntax_errors() {
-    let dir = TestDir::new("find-name-punctuation");
+    let dir = TestDir::new("vethal-sqlite", "find-name-punctuation");
     let store = open_store(&dir);
     let fixture = seed_core_fixture(&store);
     let scope = Scope::default();
@@ -576,7 +541,7 @@ fn find_name_handles_quotes_punctuation_and_operators_without_syntax_errors() {
 
 #[test]
 fn find_name_reports_total_overflow_and_applies_limits() {
-    let dir = TestDir::new("find-name-overflow");
+    let dir = TestDir::new("vethal-sqlite", "find-name-overflow");
     let store = open_store(&dir);
     let scope = Scope::default();
 
@@ -657,7 +622,7 @@ fn find_name_reports_total_overflow_and_applies_limits() {
 
 #[test]
 fn find_name_applies_path_prefix_scope_inside_each_tier() {
-    let dir = TestDir::new("find-name-scope");
+    let dir = TestDir::new("vethal-sqlite", "find-name-scope");
     let store = open_store(&dir);
     seed_core_fixture(&store);
 
@@ -685,7 +650,7 @@ fn find_name_applies_path_prefix_scope_inside_each_tier() {
 
 #[test]
 fn find_name_normalizes_query_to_nfc_for_exact_matching() {
-    let dir = TestDir::new("find-name-nfc");
+    let dir = TestDir::new("vethal-sqlite", "find-name-nfc");
     let store = open_store(&dir);
     seed_core_fixture(&store);
 
@@ -704,7 +669,7 @@ fn find_name_normalizes_query_to_nfc_for_exact_matching() {
 
 #[test]
 fn nul_bytes_return_no_matches_without_sqlite_errors() {
-    let dir = TestDir::new("search-nul");
+    let dir = TestDir::new("vethal-sqlite", "search-nul");
     let store = open_store(&dir);
     seed_core_fixture(&store);
     let scope = Scope::default();
@@ -739,7 +704,7 @@ fn nul_bytes_return_no_matches_without_sqlite_errors() {
 
 #[test]
 fn find_name_reads_all_tiers_from_one_consistent_snapshot() {
-    let dir = TestDir::new("find-name-snapshot");
+    let dir = TestDir::new("vethal-sqlite", "find-name-snapshot");
     let store = Arc::new(open_store(&dir));
     let rel = "src/race.rs";
     let old_piece = piece(
@@ -814,7 +779,7 @@ fn find_name_reads_all_tiers_from_one_consistent_snapshot() {
 
 #[test]
 fn find_name_overflow_does_not_require_code_bodies() {
-    let dir = TestDir::new("find-name-overflow-bodies");
+    let dir = TestDir::new("vethal-sqlite", "find-name-overflow-bodies");
     let store = open_store(&dir);
     let scope = Scope::default();
     let shared_right = "src/shared_b.rs";
@@ -859,7 +824,8 @@ fn find_name_overflow_does_not_require_code_bodies() {
         "shared-a",
     );
 
-    let conn = rusqlite::Connection::open(dir.db_path()).expect("open raw test connection");
+    let conn = rusqlite::Connection::open(dir.path().join("index-v1.db"))
+        .expect("open raw test connection");
     let delete_body = |start_line: u32| {
         let deleted = conn
             .execute(

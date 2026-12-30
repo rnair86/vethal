@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use vethal_core::store::StoreError;
 
 use crate::error::map_sqlite;
@@ -89,6 +89,42 @@ fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
     let mut stmt = conn.prepare("SELECT key, value FROM index_meta ORDER BY key")?;
     let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     rows.collect()
+}
+
+fn map_metadata_error(error: rusqlite::Error) -> StoreError {
+    match error.sqlite_error_code() {
+        Some(
+            ErrorCode::DatabaseBusy
+            | ErrorCode::DatabaseLocked
+            | ErrorCode::DiskFull
+            | ErrorCode::DatabaseCorrupt
+            | ErrorCode::NotADatabase
+            | ErrorCode::SystemIoFailure,
+        ) => map_sqlite(error),
+        _ => StoreError::Corrupted(format!("malformed index_meta: {error}")),
+    }
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>, StoreError> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(map_sqlite)?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(map_sqlite)?;
+    rows.collect::<Result<BTreeSet<_>, _>>().map_err(map_sqlite)
+}
+
+fn validate_index_meta_columns(conn: &Connection) -> Result<(), StoreError> {
+    let columns = table_columns(conn, "index_meta")?;
+    for required in ["key", "value"] {
+        if !columns.contains(required) {
+            return Err(StoreError::Corrupted(format!(
+                "index_meta is missing required column {required}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn validate_meta(meta: &BTreeMap<String, String>) -> Result<(), StoreError> {
@@ -180,7 +216,8 @@ pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
             "index is missing required table index_meta".to_string(),
         ));
     }
-    let meta = read_meta(conn).map_err(map_sqlite)?;
+    validate_index_meta_columns(conn)?;
+    let meta = read_meta(conn).map_err(map_metadata_error)?;
     validate_loaded_index(&tables, &meta)
 }
 
@@ -204,7 +241,8 @@ pub(crate) fn initialize_or_validate(
         .any(|table| tables.contains(*table));
 
     if has_meta_table {
-        let meta = read_meta(&tx).map_err(map_sqlite)?;
+        validate_index_meta_columns(&tx)?;
+        let meta = read_meta(&tx).map_err(map_metadata_error)?;
         if !meta.is_empty() {
             validate_loaded_index(&tables, &meta)?;
             tx.commit().map_err(map_sqlite)?;

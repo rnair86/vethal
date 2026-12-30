@@ -8,7 +8,9 @@ use vethal_core::store::IndexStore;
 use vethal_sqlite::SqliteIndexStore;
 
 mod common;
+mod support;
 use common::*;
+use support::TestDir;
 
 fn wal_path(db_path: &Path) -> PathBuf {
     let mut path = db_path.as_os_str().to_os_string();
@@ -152,12 +154,12 @@ fn disappearing_pieces(version: &str) -> Vec<PieceInput> {
 
 #[test]
 fn many_replacements_and_removals_match_fresh_index_in_bm25_scores() {
-    let edited_dir = TestDir::new("bm25-edited");
-    let fresh_dir = TestDir::new("bm25-fresh");
+    let edited_dir = TestDir::new("vethal-sqlite", "bm25-edited");
+    let fresh_dir = TestDir::new("vethal-sqlite", "bm25-fresh");
     let edited = open_store(&edited_dir);
     let fresh = open_store(&fresh_dir);
-    let edited_db = edited_dir.db_path();
-    let fresh_db = fresh_dir.db_path();
+    let edited_db = edited_dir.path().join("index-v1.db");
+    let fresh_db = fresh_dir.path().join("index-v1.db");
     let ranking_rel = "src/ranking.rs";
     let extra_rel = "src/extra.rs";
     let transient_rel = "src/transient.rs";
@@ -270,9 +272,9 @@ fn many_replacements_and_removals_match_fresh_index_in_bm25_scores() {
 
 #[test]
 fn wal_stays_bounded_over_250_replacements_that_change_every_piece() {
-    let dir = TestDir::new("wal-growth");
+    let dir = TestDir::new("vethal-sqlite", "wal-growth");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/wal.rs";
 
     fn wal_pieces(rel: &str, version: usize) -> Vec<PieceInput> {

@@ -59,14 +59,31 @@ impl SqliteIndexStore {
         Self::from_writer_connection(db_path, connection)
     }
 
-    pub(crate) fn open_existing(db_path: &Path) -> Result<Self, StoreError> {
+    pub(crate) fn open_existing_validated(db_path: &Path) -> Result<Self, StoreError> {
         ensure_sqlite_version()?;
         let connection = Connection::open_with_flags(
             db_path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        recovery::validate_connection(&connection)?;
+        Self::from_writer_connection(db_path.to_path_buf(), connection)
+    }
+
+    pub(crate) fn open_new(db_path: &Path, project_root: &str) -> Result<Self, StoreError> {
+        ensure_sqlite_version()?;
+        let mut connection = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(map_sqlite)?;
+        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        schema::initialize_or_validate(&mut connection, project_root)?;
         Self::from_writer_connection(db_path.to_path_buf(), connection)
     }
 
@@ -90,7 +107,9 @@ impl SqliteIndexStore {
     pub(crate) fn open_reader(&self) -> Result<Connection, StoreError> {
         let connection = Connection::open_with_flags(
             &self.db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
@@ -563,42 +582,7 @@ impl IndexStore for SqliteIndexStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDir {
-        path: PathBuf,
-    }
-
-    impl TestDir {
-        fn new(name: &str) -> Self {
-            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let target = match std::env::var_os("CARGO_TARGET_DIR") {
-                Some(dir) => PathBuf::from(dir),
-                None => Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("..")
-                    .join("..")
-                    .join("target"),
-            };
-            let path = std::path::absolute(
-                target
-                    .join("test-data")
-                    .join("vethal-sqlite-store-unit")
-                    .join(format!("{name}-{}-{id}", std::process::id())),
-            )
-            .expect("test directory path is absolute");
-            fs::create_dir_all(&path).expect("create test directory under target");
-            Self { path }
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
+    use crate::test_support::TestDir;
 
     fn file_record(rel_path: &str, marker: &str) -> FileRecord {
         FileRecord {
@@ -634,8 +618,8 @@ mod tests {
 
     #[test]
     fn replace_file_disk_full_rolls_back_and_reports_storage_full() {
-        let dir = TestDir::new("disk-full");
-        let db_path = dir.path.join("index-v1.db");
+        let dir = TestDir::new("vethal-sqlite-store-unit", "disk-full");
+        let db_path = dir.path().join("index-v1.db");
         let store = SqliteIndexStore::open(&db_path, "/project/vethal").expect("open store");
 
         let base_file = file_record("src/base.rs", "base");
