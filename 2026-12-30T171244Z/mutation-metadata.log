@@ -1,0 +1,36 @@
+   Compiling vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+warning: field `token_count` is never read
+   --> crates\vethal-sqlite\src\store.rs:104:5
+    |
+ 93 | struct StoredPiece {
+    |        ----------- field in this struct
+...
+104 |     token_count: u32,
+    |     ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `vethal-sqlite` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.08s
+     Running tests\sqlite_changed_pieces.rs (target\debug\build\vethal-sqlite/281d5f31efa17db8\out\sqlite_changed_pieces-281d5f31efa17db8.exe)
+
+running 1 test
+test matched_piece_updates_all_changed_metadata_without_replacing_chunk_id ... FAILED
+
+failures:
+
+---- matched_piece_updates_all_changed_metadata_without_replacing_chunk_id stdout ----
+
+thread 'matched_piece_updates_all_changed_metadata_without_replacing_chunk_id' (147140) panicked at crates\vethal-sqlite\tests\sqlite_changed_pieces.rs:211:9:
+assertion `left == right` failed
+  left: [PieceInfo { rel_path: "src/meta.rs", symbol_name: Some("mod::meta"), symbol_tail: Some("renamed_tail"), trait_name: Some("TraitX"), chunk_kind: "method", start_line: 10, end_line: 12, def_line: Some(11), part: Some(1), part_count: Some(2), token_count: 4 }]
+ right: [PieceInfo { rel_path: "src/meta.rs", symbol_name: Some("mod::meta"), symbol_tail: Some("renamed_tail"), trait_name: Some("TraitX"), chunk_kind: "method", start_line: 10, end_line: 12, def_line: Some(11), part: Some(1), part_count: Some(2), token_count: 99 }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    matched_piece_updates_all_changed_metadata_without_replacing_chunk_id
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_changed_pieces`

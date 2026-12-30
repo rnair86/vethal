@@ -1,0 +1,6 @@
+   Compiling cpufeatures v0.3.2
+    Checking sha2 v0.11.3
+    Checking vethal-core v0.1.0 (<worktree>\crates\vethal-core)
+    Checking vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+    Checking vethal v0.1.0 (<worktree>\crates\vethal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.87s

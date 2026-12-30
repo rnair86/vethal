@@ -1,0 +1,22 @@
+   Compiling vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.80s
+     Running tests\sqlite_store.rs (target\debug\build\vethal-sqlite/fb2c00c8037115b3\out\sqlite_store-fb2c00c8037115b3.exe)
+
+running 1 test
+test open_rejects_missing_or_empty_meta_when_any_index_table_exists ... FAILED
+
+failures:
+
+---- open_rejects_missing_or_empty_meta_when_any_index_table_exists stdout ----
+
+thread 'open_rejects_missing_or_empty_meta_when_any_index_table_exists' (205008) panicked at crates\vethal-sqlite\tests\sqlite_store.rs:285:5:
+missing index_meta with only files table must be corruption
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    open_rejects_missing_or_empty_meta_when_any_index_table_exists
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_store`

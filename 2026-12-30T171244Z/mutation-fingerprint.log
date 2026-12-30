@@ -1,0 +1,46 @@
+   Compiling vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.27s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/369a6b83f1634ae2\out\vethal_sqlite-369a6b83f1634ae2.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sqlite_changed_pieces.rs (target\debug\build\vethal-sqlite/281d5f31efa17db8\out\sqlite_changed_pieces-281d5f31efa17db8.exe)
+
+running 9 tests
+test reordered_duplicate_fingerprints_pair_by_start_line_order ... FAILED
+test identical_fingerprints_pair_in_order_when_copies_are_added_or_removed ... FAILED
+test outline_same_line_ties_do_not_depend_on_chunk_id_history ... ok
+test outline_same_line_missing_and_empty_symbol_ties_match_fresh ... ok
+test fingerprint_encoding_separates_missing_empty_and_field_boundaries ... ok
+test replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts ... ok
+test failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts ... ok
+test sequence_of_edits_moves_renames_and_deletes_matches_fresh_index ... ok
+test matched_piece_updates_all_changed_metadata_without_replacing_chunk_id ... ok
+
+failures:
+
+---- reordered_duplicate_fingerprints_pair_by_start_line_order stdout ----
+
+thread 'reordered_duplicate_fingerprints_pair_by_start_line_order' (62680) panicked at crates\vethal-sqlite\tests\sqlite_changed_pieces.rs:388:5:
+assertion `left == right` failed
+  left: 3
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- identical_fingerprints_pair_in_order_when_copies_are_added_or_removed stdout ----
+
+thread 'identical_fingerprints_pair_in_order_when_copies_are_added_or_removed' (131240) panicked at crates\vethal-sqlite\tests\sqlite_changed_pieces.rs:294:5:
+assertion `left == right` failed
+  left: 2
+ right: 1
+
+
+failures:
+    identical_fingerprints_pair_in_order_when_copies_are_added_or_removed
+    reordered_duplicate_fingerprints_pair_by_start_line_order
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_changed_pieces`

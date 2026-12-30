@@ -1,0 +1,24 @@
+   Compiling vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.92s
+     Running tests\sqlite_changed_pieces.rs (target\debug\build\vethal-sqlite/281d5f31efa17db8\out\sqlite_changed_pieces-281d5f31efa17db8.exe)
+
+running 1 test
+test outline_same_line_missing_and_empty_symbol_ties_match_fresh ... FAILED
+
+failures:
+
+---- outline_same_line_missing_and_empty_symbol_ties_match_fresh stdout ----
+
+thread 'outline_same_line_missing_and_empty_symbol_ties_match_fresh' (78444) panicked at crates\vethal-sqlite\tests\sqlite_changed_pieces.rs:674:5:
+assertion `left == right` failed
+  left: [PieceInfo { rel_path: "src/same_line_nullable.rs", symbol_name: Some(""), symbol_tail: Some(""), trait_name: None, chunk_kind: "function", start_line: 1, end_line: 1, def_line: None, part: None, part_count: None, token_count: 8 }, PieceInfo { rel_path: "src/same_line_nullable.rs", symbol_name: None, symbol_tail: None, trait_name: None, chunk_kind: "function", start_line: 1, end_line: 1, def_line: None, part: None, part_count: None, token_count: 8 }]
+ right: [PieceInfo { rel_path: "src/same_line_nullable.rs", symbol_name: None, symbol_tail: None, trait_name: None, chunk_kind: "function", start_line: 1, end_line: 1, def_line: None, part: None, part_count: None, token_count: 8 }, PieceInfo { rel_path: "src/same_line_nullable.rs", symbol_name: Some(""), symbol_tail: Some(""), trait_name: None, chunk_kind: "function", start_line: 1, end_line: 1, def_line: None, part: None, part_count: None, token_count: 8 }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    outline_same_line_missing_and_empty_symbol_ties_match_fresh
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_changed_pieces`

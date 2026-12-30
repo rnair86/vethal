@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests\index_store_contract.rs (target\debug\build\vethal/eba39ca8936c96bb\out\index_store_contract-eba39ca8936c96bb.exe)
+
+running 5 tests
+test replace_with_empty_pieces_keeps_file_and_clears_outline ... ok
+test reopen_preserves_indexed_file_and_outline ... ok
+test first_replace_persists_file_outline_and_lists_files_sorted ... ok
+test replace_updates_outline_and_remove_cleans_file ... ok
+test sequence_of_edits_and_deletes_matches_fresh_store_outlines ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
