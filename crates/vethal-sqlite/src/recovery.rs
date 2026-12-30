@@ -335,15 +335,6 @@ struct ReservedNewIndex {
     identity: FileIdentity,
 }
 
-impl ReservedNewIndex {
-    #[cfg(target_os = "linux")]
-    fn raw_fd(&self) -> std::os::unix::io::RawFd {
-        use std::os::unix::io::AsRawFd;
-
-        self._file.as_raw_fd()
-    }
-}
-
 fn ensure_absent(path: &Path, description: &str) -> Result<(), StoreError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Err(StoreError::Backend(format!(
@@ -408,60 +399,82 @@ fn verify_path_identity(path: &Path, expected: FileIdentity) -> Result<(), Store
     Ok(())
 }
 
-fn verify_opened_reserved(path: &Path, reservation: &ReservedNewIndex) -> Result<(), StoreError> {
+fn verify_opened_reserved(
+    path: &Path,
+    reservation: &ReservedNewIndex,
+    connection: &Connection,
+) -> Result<(), StoreError> {
     verify_path_identity(path, reservation.identity)?;
-    #[cfg(target_os = "linux")]
-    verify_sqlite_fd_identity(path, reservation)?;
+    #[cfg(unix)]
+    verify_unix_connection_identity(connection, reservation.identity)?;
+    #[cfg(not(unix))]
+    let _ = connection;
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn verify_sqlite_fd_identity(
-    path: &Path,
-    reservation: &ReservedNewIndex,
-) -> Result<(), StoreError> {
-    let canonical_path = fs::canonicalize(path).map_err(StoreError::Io)?;
-    let mut deleted_os = canonical_path.as_os_str().to_os_string();
-    deleted_os.push(" (deleted)");
-    let deleted_path = PathBuf::from(deleted_os);
-    let reservation_fd = reservation.raw_fd();
-    let entries = fs::read_dir("/proc/self/fd").map_err(StoreError::Io)?;
-    let mut matched = 0usize;
-    for entry in entries {
-        let entry = entry.map_err(StoreError::Io)?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let Ok(fd) = name.parse::<i32>() else {
-            continue;
-        };
-        if fd == reservation_fd {
-            continue;
-        }
-        let fd_path = entry.path();
-        let Ok(target) = fs::read_link(&fd_path) else {
-            continue;
-        };
-        if target != canonical_path && target != deleted_path {
-            continue;
-        }
-        let metadata = fs::metadata(&fd_path).map_err(StoreError::Io)?;
-        if !metadata.is_file() {
-            continue;
-        }
-        if FileIdentity::from_metadata(&metadata) != reservation.identity {
-            return Err(StoreError::Backend(format!(
-                "SQLite opened a different file than the reserved index: {}",
-                path.display()
-            )));
-        }
-        matched += 1;
+#[cfg(unix)]
+fn unix_fd_path(fd: i32) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        PathBuf::from(format!("/proc/self/fd/{fd}"))
     }
-    if matched == 0 {
+    #[cfg(not(target_os = "linux"))]
+    {
+        PathBuf::from(format!("/dev/fd/{fd}"))
+    }
+}
+
+#[cfg(unix)]
+fn verify_unix_connection_identity(
+    connection: &Connection,
+    expected: FileIdentity,
+) -> Result<(), StoreError> {
+    use std::ffi::c_void;
+
+    use rusqlite::ffi;
+
+    #[repr(C)]
+    struct UnixFilePrefix {
+        p_method: *const c_void,
+        p_vfs: *const c_void,
+        p_inode: *const c_void,
+        fd: i32,
+    }
+
+    let mut file_pointer: *mut ffi::sqlite3_file = std::ptr::null_mut();
+    // SAFETY: `connection` owns a valid sqlite3 handle, `main` is a valid C
+    // string, and `file_pointer` is a writable pointer for FILE_POINTER.
+    let code = unsafe {
+        ffi::sqlite3_file_control(
+            connection.handle(),
+            c"main".as_ptr(),
+            ffi::SQLITE_FCNTL_FILE_POINTER,
+            (&mut file_pointer as *mut *mut ffi::sqlite3_file).cast(),
+        )
+    };
+    if code != ffi::SQLITE_OK || file_pointer.is_null() {
         return Err(StoreError::Backend(format!(
-            "SQLite connection is not bound to the reserved index: {}",
-            path.display()
+            "SQLite main file pointer is unavailable (code {code})"
         )));
+    }
+    // SAFETY: FILE_POINTER points to the Unix VFS sqlite3_file whose prefix is
+    // pMethod, pVfs, pInode, then the operating-system file descriptor.
+    let fd = unsafe { (*(file_pointer as *const UnixFilePrefix)).fd };
+    if fd < 0 {
+        return Err(StoreError::Backend(
+            "SQLite main file descriptor is invalid".to_string(),
+        ));
+    }
+    let metadata = fs::metadata(unix_fd_path(fd)).map_err(StoreError::Io)?;
+    if !metadata.is_file() {
+        return Err(StoreError::Backend(
+            "SQLite main file is not a regular file".to_string(),
+        ));
+    }
+    if FileIdentity::from_metadata(&metadata) != expected {
+        return Err(StoreError::Backend(
+            "SQLite connection opened a different file than the reserved index".to_string(),
+        ));
     }
     Ok(())
 }
@@ -472,7 +485,7 @@ fn open_reserved_index(
     reservation: &ReservedNewIndex,
 ) -> Result<SqliteIndexStore, StoreError> {
     let connection = SqliteIndexStore::open_new_connection(path)?;
-    verify_opened_reserved(path, reservation)?;
+    verify_opened_reserved(path, reservation, &connection)?;
     SqliteIndexStore::initialize_new(path, project_root, connection)
 }
 

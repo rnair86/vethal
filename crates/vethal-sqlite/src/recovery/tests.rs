@@ -669,34 +669,47 @@ fn reservation_protects_new_file_from_replacement_before_open() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn sqlite_open_verification_rejects_swapped_then_restored_path() {
     let dir = TestDir::new("vethal-sqlite-recovery-unit", "swap-restore");
     let path = dir.path().join("index-v1-1.db");
     let reservation = reserve_new_index_file(&path).expect("reserve new index");
+    let hidden_reserved = dir.path().join("hidden-reserved.db");
     let foreign_path = dir.path().join("foreign.db");
     let foreign_store =
         SqliteIndexStore::open(&foreign_path, "/foreign/project").expect("open foreign index");
     drop(foreign_store);
     let foreign_bytes = fs::read(&foreign_path).expect("read foreign bytes");
+    let _second_reserved_handle = std::fs::File::open(&path).expect("open reserved handle twice");
 
-    // Simulates SQLite opening a foreign file while the reserved path is intact afterwards.
-    let foreign_connection =
-        SqliteIndexStore::open_new_connection(&foreign_path).expect("open foreign connection");
-    let result = verify_opened_reserved(&path, &reservation);
+    fs::rename(&path, &hidden_reserved).expect("move reserved file aside");
+    fs::rename(&foreign_path, &path).expect("move foreign file onto index path");
+    let connection =
+        SqliteIndexStore::open_new_connection(&path).expect("open connection to swapped path");
+    fs::rename(&path, &foreign_path).expect("move foreign file back");
+    fs::rename(&hidden_reserved, &path).expect("restore reserved file at index path");
+
+    let result = verify_opened_reserved(&path, &reservation, &connection);
     assert!(
         matches!(&result, Err(StoreError::Backend(_))),
         "swap that restores the reserved path must be rejected: {:?}",
         result.err()
     );
-    drop(foreign_connection);
-    assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
+    drop(connection);
+    assert_eq!(
+        fs::read(&foreign_path).unwrap(),
+        foreign_bytes,
+        "foreign database must stay byte-for-byte unchanged"
+    );
+    assert_eq!(fs::symlink_metadata(&path).unwrap().len(), 0);
 
     let reserved_connection =
         SqliteIndexStore::open_new_connection(&path).expect("open reserved connection");
-    verify_opened_reserved(&path, &reservation).expect("reserved connection verifies");
+    verify_opened_reserved(&path, &reservation, &reserved_connection)
+        .expect("reserved connection verifies");
     drop(reserved_connection);
+    drop(_second_reserved_handle);
     assert_eq!(fs::symlink_metadata(&path).unwrap().len(), 0);
     assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
 }
