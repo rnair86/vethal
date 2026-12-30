@@ -669,6 +669,38 @@ fn reservation_protects_new_file_from_replacement_before_open() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sqlite_open_verification_rejects_swapped_then_restored_path() {
+    let dir = TestDir::new("vethal-sqlite-recovery-unit", "swap-restore");
+    let path = dir.path().join("index-v1-1.db");
+    let reservation = reserve_new_index_file(&path).expect("reserve new index");
+    let foreign_path = dir.path().join("foreign.db");
+    let foreign_store =
+        SqliteIndexStore::open(&foreign_path, "/foreign/project").expect("open foreign index");
+    drop(foreign_store);
+    let foreign_bytes = fs::read(&foreign_path).expect("read foreign bytes");
+
+    // Simulates SQLite opening a foreign file while the reserved path is intact afterwards.
+    let foreign_connection =
+        SqliteIndexStore::open_new_connection(&foreign_path).expect("open foreign connection");
+    let result = verify_opened_reserved(&path, &reservation);
+    assert!(
+        matches!(&result, Err(StoreError::Backend(_))),
+        "swap that restores the reserved path must be rejected: {:?}",
+        result.err()
+    );
+    drop(foreign_connection);
+    assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
+
+    let reserved_connection =
+        SqliteIndexStore::open_new_connection(&path).expect("open reserved connection");
+    verify_opened_reserved(&path, &reservation).expect("reserved connection verifies");
+    drop(reserved_connection);
+    assert_eq!(fs::symlink_metadata(&path).unwrap().len(), 0);
+    assert_eq!(fs::read(&foreign_path).unwrap(), foreign_bytes);
+}
+
 #[cfg(windows)]
 #[test]
 fn repeated_operational_open_errors_do_not_create_new_sequences() {

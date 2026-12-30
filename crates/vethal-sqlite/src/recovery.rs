@@ -268,14 +268,19 @@ impl FileIdentity {
     }
 
     #[cfg(unix)]
-    fn from_file(file: &File) -> Result<Self, StoreError> {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
 
-        let metadata = file.metadata().map_err(StoreError::Io)?;
-        Ok(Self {
+        Self {
             device: metadata.dev(),
             inode: metadata.ino(),
-        })
+        }
+    }
+
+    #[cfg(unix)]
+    fn from_file(file: &File) -> Result<Self, StoreError> {
+        let metadata = file.metadata().map_err(StoreError::Io)?;
+        Ok(Self::from_metadata(&metadata))
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -308,8 +313,6 @@ impl FileIdentity {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
-
             let metadata = fs::symlink_metadata(path).map_err(StoreError::Io)?;
             if !metadata.is_file() {
                 return Err(StoreError::Backend(format!(
@@ -317,10 +320,7 @@ impl FileIdentity {
                     path.display()
                 )));
             }
-            Ok(Self {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            })
+            Ok(Self::from_metadata(&metadata))
         }
         #[cfg(not(any(windows, unix)))]
         {
@@ -333,6 +333,15 @@ impl FileIdentity {
 struct ReservedNewIndex {
     _file: File,
     identity: FileIdentity,
+}
+
+impl ReservedNewIndex {
+    #[cfg(target_os = "linux")]
+    fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        use std::os::unix::io::AsRawFd;
+
+        self._file.as_raw_fd()
+    }
 }
 
 fn ensure_absent(path: &Path, description: &str) -> Result<(), StoreError> {
@@ -399,13 +408,71 @@ fn verify_path_identity(path: &Path, expected: FileIdentity) -> Result<(), Store
     Ok(())
 }
 
+fn verify_opened_reserved(path: &Path, reservation: &ReservedNewIndex) -> Result<(), StoreError> {
+    verify_path_identity(path, reservation.identity)?;
+    #[cfg(target_os = "linux")]
+    verify_sqlite_fd_identity(path, reservation)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_sqlite_fd_identity(
+    path: &Path,
+    reservation: &ReservedNewIndex,
+) -> Result<(), StoreError> {
+    let canonical_path = fs::canonicalize(path).map_err(StoreError::Io)?;
+    let mut deleted_os = canonical_path.as_os_str().to_os_string();
+    deleted_os.push(" (deleted)");
+    let deleted_path = PathBuf::from(deleted_os);
+    let reservation_fd = reservation.raw_fd();
+    let entries = fs::read_dir("/proc/self/fd").map_err(StoreError::Io)?;
+    let mut matched = 0usize;
+    for entry in entries {
+        let entry = entry.map_err(StoreError::Io)?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(fd) = name.parse::<i32>() else {
+            continue;
+        };
+        if fd == reservation_fd {
+            continue;
+        }
+        let fd_path = entry.path();
+        let Ok(target) = fs::read_link(&fd_path) else {
+            continue;
+        };
+        if target != canonical_path && target != deleted_path {
+            continue;
+        }
+        let metadata = fs::metadata(&fd_path).map_err(StoreError::Io)?;
+        if !metadata.is_file() {
+            continue;
+        }
+        if FileIdentity::from_metadata(&metadata) != reservation.identity {
+            return Err(StoreError::Backend(format!(
+                "SQLite opened a different file than the reserved index: {}",
+                path.display()
+            )));
+        }
+        matched += 1;
+    }
+    if matched == 0 {
+        return Err(StoreError::Backend(format!(
+            "SQLite connection is not bound to the reserved index: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 fn open_reserved_index(
     path: &Path,
     project_root: &str,
     reservation: &ReservedNewIndex,
 ) -> Result<SqliteIndexStore, StoreError> {
     let connection = SqliteIndexStore::open_new_connection(path)?;
-    verify_path_identity(path, reservation.identity)?;
+    verify_opened_reserved(path, reservation)?;
     SqliteIndexStore::initialize_new(path, project_root, connection)
 }
 
