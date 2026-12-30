@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use vethal_core::store::StoreError;
 
-use crate::store::map_sqlite;
+use crate::error::map_sqlite;
 
 /// Current index schema version stored in `index_meta`.
 pub const SCHEMA_VERSION: &str = "1";
@@ -72,18 +72,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS names_fts USING fts5(
 );
 "#;
 
+/// Sets the connection-local busy timeout used for lock waits.
+pub(crate) fn configure_busy_timeout(conn: &Connection) -> rusqlite::Result<()> {
+    conn.busy_timeout(Duration::from_millis(5_000))
+}
+
 /// Applies the writer connection pragmas required by the index.
-pub(crate) fn configure_writer(conn: &Connection) -> rusqlite::Result<()> {
-    conn.busy_timeout(Duration::from_millis(5_000))?;
+pub(crate) fn configure_writer_pragmas(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(())
-}
-
-/// Creates the schema idempotently.
-pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(SCHEMA_SQL)
 }
 
 fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
@@ -92,23 +91,7 @@ fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
     rows.collect()
 }
 
-/// Initializes metadata once for a new database; existing metadata is validated
-/// and never rewritten, so incompatible indexes are left intact for recovery.
-pub(crate) fn initialize_meta(conn: &Connection, project_root: &str) -> Result<(), StoreError> {
-    let meta = read_meta(conn).map_err(map_sqlite)?;
-    if meta.is_empty() {
-        let mut stmt = conn
-            .prepare("INSERT INTO index_meta (key, value) VALUES (?1, ?2)")
-            .map_err(map_sqlite)?;
-        stmt.execute(params!["schema_version", SCHEMA_VERSION])
-            .map_err(map_sqlite)?;
-        stmt.execute(params!["splitter_version", SPLITTER_VERSION])
-            .map_err(map_sqlite)?;
-        stmt.execute(params!["project_root", project_root])
-            .map_err(map_sqlite)?;
-        return Ok(());
-    }
-
+fn validate_meta(meta: &BTreeMap<String, String>) -> Result<(), StoreError> {
     match meta.get("schema_version") {
         Some(version) if version == SCHEMA_VERSION => {}
         Some(version) => {
@@ -140,5 +123,57 @@ pub(crate) fn initialize_meta(conn: &Connection, project_root: &str) -> Result<(
             "index_meta is missing project_root".to_string(),
         ));
     }
+    Ok(())
+}
+
+fn insert_meta(tx: &Transaction<'_>, project_root: &str) -> Result<(), StoreError> {
+    let mut stmt = tx
+        .prepare("INSERT INTO index_meta (key, value) VALUES (?1, ?2)")
+        .map_err(map_sqlite)?;
+    stmt.execute(params!["schema_version", SCHEMA_VERSION])
+        .map_err(map_sqlite)?;
+    stmt.execute(params!["splitter_version", SPLITTER_VERSION])
+        .map_err(map_sqlite)?;
+    stmt.execute(params!["project_root", project_root])
+        .map_err(map_sqlite)?;
+    Ok(())
+}
+
+/// Creates and initializes a fresh index, or validates an existing index
+/// without modifying its metadata or schema. The check and inserts share one
+/// `BEGIN IMMEDIATE` transaction so concurrent openers cannot race or leave
+/// partial metadata behind.
+pub(crate) fn initialize_or_validate(
+    conn: &mut Connection,
+    project_root: &str,
+) -> Result<(), StoreError> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(map_sqlite)?;
+
+    let has_meta_table: bool = tx
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'index_meta'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(map_sqlite)?;
+
+    if has_meta_table {
+        let meta = read_meta(&tx).map_err(map_sqlite)?;
+        if !meta.is_empty() {
+            validate_meta(&meta)?;
+            tx.execute_batch(SCHEMA_SQL).map_err(map_sqlite)?;
+            tx.commit().map_err(map_sqlite)?;
+            return Ok(());
+        }
+    }
+
+    tx.execute_batch(SCHEMA_SQL).map_err(map_sqlite)?;
+    insert_meta(&tx, project_root)?;
+    tx.commit().map_err(map_sqlite)?;
     Ok(())
 }

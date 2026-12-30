@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
@@ -413,12 +414,24 @@ fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta()
         let _store = open_store(&dir);
     }
 
+    let table_exists = |db_path: &Path, table: &str| -> bool {
+        let conn = raw_conn(db_path);
+        conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1
+             )",
+            params![table],
+            |row| row.get(0),
+        )
+        .expect("check table existence")
+    };
+
     let conn = raw_conn(&db_path);
-    conn.execute(
-        "UPDATE index_meta SET value = '999' WHERE key = 'schema_version'",
-        [],
+    conn.execute_batch(
+        "DROP TABLE chunk_bodies;
+         UPDATE index_meta SET value = '999' WHERE key = 'schema_version';",
     )
-    .expect("set incompatible schema version");
+    .expect("set incompatible schema version and remove a v1 table");
     drop(conn);
 
     let result = SqliteIndexStore::open(&db_path, "/project/vethal");
@@ -435,6 +448,10 @@ fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta()
     assert_eq!(
         meta.get("project_root").map(String::as_str),
         Some("/project/vethal")
+    );
+    assert!(
+        !table_exists(&db_path, "chunk_bodies"),
+        "incompatible index schema must be left untouched"
     );
 
     let conn = raw_conn(&db_path);
@@ -464,6 +481,85 @@ fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta()
         meta.get("project_root").map(String::as_str),
         Some("/project/vethal")
     );
+    assert!(
+        !table_exists(&db_path, "chunk_bodies"),
+        "incompatible index schema must stay untouched"
+    );
+}
+
+#[test]
+fn concurrent_open_of_fresh_database_creates_one_complete_metadata_set() {
+    let dir = TestDir::new("concurrent-open");
+    let db_path = dir.db_path();
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let path = db_path.clone();
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            SqliteIndexStore::open(&path, "/project/vethal").map(|_| ())
+        }));
+    }
+    for handle in handles {
+        let result = handle.join().expect("concurrent open thread");
+        assert!(result.is_ok(), "concurrent open failed: {result:?}");
+    }
+
+    let meta = meta_map(&db_path);
+    assert_eq!(meta.len(), 3);
+    assert_eq!(
+        meta.get("schema_version").map(String::as_str),
+        Some(SCHEMA_VERSION)
+    );
+    assert_eq!(
+        meta.get("splitter_version").map(String::as_str),
+        Some(SPLITTER_VERSION)
+    );
+    assert_eq!(
+        meta.get("project_root").map(String::as_str),
+        Some("/project/vethal")
+    );
+}
+
+#[test]
+fn failed_metadata_insert_rolls_back_schema_creation() {
+    let dir = TestDir::new("meta-insert-rollback");
+    let db_path = dir.db_path();
+    let conn = raw_conn(&db_path);
+    conn.execute_batch(
+        "CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE TRIGGER fail_project_root
+         BEFORE INSERT ON index_meta
+         WHEN NEW.key = 'project_root'
+         BEGIN
+           SELECT RAISE(ABORT, 'simulated meta failure');
+         END;",
+    )
+    .expect("create partial index_meta and failure trigger");
+    drop(conn);
+
+    let result = SqliteIndexStore::open(&db_path, "/project/vethal");
+    assert!(
+        matches!(result, Err(StoreError::Backend(_))),
+        "expected backend failure from aborted metadata insert"
+    );
+
+    let conn = raw_conn(&db_path);
+    let tables: BTreeSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .expect("prepare table query")
+        .query_map([], |row| row.get(0))
+        .expect("query tables")
+        .collect::<Result<_, _>>()
+        .expect("collect tables");
+    let expected: BTreeSet<String> = ["index_meta".to_string()].into_iter().collect();
+    assert_eq!(
+        tables, expected,
+        "failed metadata insert must roll back schema creation"
+    );
+    drop(conn);
+    assert!(meta_map(&db_path).is_empty());
 }
 
 #[test]

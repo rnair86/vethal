@@ -50,8 +50,8 @@ fn target_test_root(name: &str) -> PathBuf {
     std::path::absolute(path).expect("test directory path is absolute")
 }
 
-fn open_store(dir: &TestDir) -> SqliteIndexStore {
-    SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open SQLite store")
+fn open_store(dir: &TestDir) -> Box<dyn IndexStore> {
+    Box::new(SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open SQLite store"))
 }
 
 fn file_record(rel_path: &str, marker: &str, indexed_at: i64) -> FileRecord {
@@ -120,7 +120,7 @@ fn comparable_files(
         .collect()
 }
 
-fn index_fresh(store: &SqliteIndexStore, items: &[(FileRecord, Vec<PieceInput>)]) {
+fn index_fresh(store: &dyn IndexStore, items: &[(FileRecord, Vec<PieceInput>)]) {
     for (file, pieces) in items {
         store.replace_file(file, pieces).expect("insert into store");
     }
@@ -338,7 +338,7 @@ fn sequence_of_edits_and_deletes_matches_fresh_store_outlines() {
         "mod delta fn",
     )];
     index_fresh(
-        &edited,
+        edited.as_ref(),
         &[
             (file_record(one_rel, "one-v1", 100), one_initial_pieces),
             (file_record(two_rel, "two-v1", 110), two_initial_pieces),
@@ -402,13 +402,13 @@ fn sequence_of_edits_and_deletes_matches_fresh_store_outlines() {
     let mut fresh_two = file_record(moved_two_rel, "two-moved", 250);
     fresh_two.indexed_at += 1_000;
     index_fresh(
-        &fresh,
+        fresh.as_ref(),
         &[(fresh_one, one_final_pieces), (fresh_two, two_moved_pieces)],
     );
 
     assert_eq!(
-        comparable_files(&edited),
-        comparable_files(&fresh),
+        comparable_files(edited.as_ref()),
+        comparable_files(fresh.as_ref()),
         "files match a fresh index ignoring indexed_at"
     );
     for rel_path in [one_rel, moved_two_rel] {

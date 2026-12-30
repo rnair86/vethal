@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::{
-    Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use sha2::{Digest, Sha256};
 use vethal_core::domain::{
@@ -13,6 +13,7 @@ use vethal_core::domain::{
 };
 use vethal_core::store::{IndexStore, StoreError};
 
+use crate::error::map_sqlite;
 use crate::schema::{self, MIN_SQLITE_VERSION_NUMBER};
 
 /// SQLite implementation of the engine-agnostic [`IndexStore`] contract.
@@ -38,10 +39,10 @@ impl SqliteIndexStore {
         }
 
         let db_path = db_path.as_ref().to_path_buf();
-        let connection = Connection::open(&db_path).map_err(map_sqlite)?;
-        schema::configure_writer(&connection).map_err(map_sqlite)?;
-        schema::create_schema(&connection).map_err(map_sqlite)?;
-        schema::initialize_meta(&connection, project_root)?;
+        let mut connection = Connection::open(&db_path).map_err(map_sqlite)?;
+        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+        schema::initialize_or_validate(&mut connection, project_root)?;
+        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
 
         Ok(Self {
             db_path,
@@ -65,20 +66,6 @@ impl SqliteIndexStore {
             .busy_timeout(Duration::from_millis(5_000))
             .map_err(map_sqlite)?;
         Ok(connection)
-    }
-}
-
-pub(crate) fn map_sqlite(error: rusqlite::Error) -> StoreError {
-    match error {
-        rusqlite::Error::SqliteFailure(failure, _)
-            if matches!(
-                failure.code,
-                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
-            ) =>
-        {
-            StoreError::Busy
-        }
-        other => StoreError::Backend(other.to_string()),
     }
 }
 
