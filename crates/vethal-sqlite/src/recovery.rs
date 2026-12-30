@@ -388,15 +388,19 @@ fn reserve_new_index_file(path: &Path) -> Result<ReservedNewIndex, StoreError> {
     })
 }
 
-fn verify_reserved_path(path: &Path, reservation: &ReservedNewIndex) -> Result<(), StoreError> {
+fn verify_path_identity(path: &Path, expected: FileIdentity) -> Result<(), StoreError> {
     let identity = FileIdentity::from_path(path)?;
-    if identity != reservation.identity {
+    if identity != expected {
         return Err(StoreError::Backend(format!(
             "index path changed while creating it: {}",
             path.display()
         )));
     }
     Ok(())
+}
+
+fn verify_reserved_path(path: &Path, reservation: &ReservedNewIndex) -> Result<(), StoreError> {
+    verify_path_identity(path, reservation.identity)
 }
 
 fn open_reserved_index(
@@ -1008,6 +1012,10 @@ mod tests {
             FileIdentity::from_path(&foreign_path).expect("foreign file identity");
         assert_ne!(foreign_identity, reservation.identity);
         assert!(verify_reserved_path(&path, &reservation).is_ok());
+        assert!(matches!(
+            verify_path_identity(&path, foreign_identity),
+            Err(StoreError::Backend(_))
+        ));
 
         let replace_result = fs::rename(&foreign_path, &path);
         #[cfg(windows)]
