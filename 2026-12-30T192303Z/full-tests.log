@@ -1,0 +1,168 @@
+$ cargo test --offline
+   Compiling vethal-sqlite v0.1.0 (<worktree>\crates\vethal-sqlite)
+   Compiling vethal v0.1.0 (<worktree>\crates\vethal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.90s
+     Running unittests src\main.rs (target\debug\build\vethal/5391de607dfacd5c\out\vethal-5391de607dfacd5c.exe)
+
+running 26 tests
+test data_dir::tests::default_data_dir_is_unavailable_without_os_base ... ok
+test data_dir::tests::error_messages_are_clear ... ok
+test data_dir::tests::device_path_syntax_is_rejected_as_unsupported ... ok
+test data_dir::tests::unc_paths_are_rejected_as_network_drives ... ok
+test data_dir::tests::default_data_dir_requires_existing_parent ... ok
+test data_dir::tests::default_data_dir_is_created_when_env_is_missing ... ok
+test data_dir::tests::default_data_dir_is_rejected_on_remote_drive ... ok
+test data_dir::tests::relative_env_data_dir_is_resolved_to_absolute_path ... ok
+test data_dir::tests::non_unicode_env_value_is_not_dropped ... ok
+test data_dir::tests::default_data_dir_reuses_existing_directory ... ok
+test data_dir::tests::default_data_dir_is_created_when_env_is_empty ... ok
+test data_dir::tests::simulated_remote_drive_is_rejected_before_existence_check ... ok
+test data_dir::tests::path_that_is_a_file_is_not_a_directory ... ok
+test data_dir::tests::default_parent_symlink_to_remote_target_is_rejected_before_creation ... ok
+test data_dir::tests::explicit_symlink_to_local_target_is_accepted ... ok
+test data_dir::tests::relative_cli_data_dir_is_resolved_to_absolute_path ... ok
+test data_dir::tests::explicit_symlink_to_remote_target_is_rejected ... ok
+test data_dir::tests::already_existing_default_link_to_remote_target_is_rejected ... ok
+test data_dir::tests::default_existing_symlink_to_remote_target_is_rejected ... ok
+test data_dir::tests::default_existing_symlink_to_local_target_returns_resolved_target ... ok
+test data_dir::tests::env_data_dir_wins_over_default ... ok
+test data_dir::tests::missing_env_data_dir_errors_without_falling_back ... ok
+test data_dir::tests::missing_cli_data_dir_errors_without_falling_back ... ok
+test data_dir::tests::command_line_data_dir_wins_over_env_and_default ... ok
+test data_dir::tests::public_resolver_rejects_unc_data_dir ... ok
+test data_dir::tests::public_resolver_accepts_existing_local_directory ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\data_dir_cli.rs (target\debug\build\vethal/93cd0b72b1f4abdd\out\data_dir_cli-93cd0b72b1f4abdd.exe)
+
+running 8 tests
+test help_lists_data_dir_flag ... ok
+test environment_dir_is_used_without_flag ... ok
+test device_data_dir_is_reported_as_unsupported ... ok
+test missing_environment_dir_fails_without_default_fallback ... ok
+test data_dir_flag_wins_over_environment ... ok
+test missing_data_dir_flag_fails_without_env_fallback ... ok
+test relative_data_dir_flag_is_accepted ... ok
+test unc_data_dir_is_rejected ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests\index_store_contract.rs (target\debug\build\vethal/2a2e5f77411fc55a\out\index_store_contract-2a2e5f77411fc55a.exe)
+
+running 5 tests
+test reopen_preserves_indexed_file_and_outline ... ok
+test replace_with_empty_pieces_keeps_file_and_clears_outline ... ok
+test first_replace_persists_file_outline_and_lists_files_sorted ... ok
+test replace_updates_outline_and_remove_cleans_file ... ok
+test sequence_of_edits_and_deletes_matches_fresh_store_outlines ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src\lib.rs (target\debug\build\vethal-core/c71adf140b2539e4\out\vethal_core-c71adf140b2539e4.exe)
+
+running 19 tests
+test domain::tests::scope_default_has_all_filters_unset ... ok
+test domain::tests::piece_input_carries_search_words_but_piece_does_not ... ok
+test paths::tests::normalize_project_path_handles_prefixes_slashes_and_case ... ok
+test paths::tests::different_project_paths_have_different_keys ... ok
+test paths::tests::project_key_matches_known_digest_prefix ... ok
+test query::tests::internal_quotes_are_doubled ... ok
+test paths::tests::index_dir_and_sync_lock_path_follow_data_dir_layout ... ok
+test query::tests::multiple_terms_join_with_spaces_and_drop_empty_terms ... ok
+test query::tests::plain_and_code_names_are_wrapped_in_quotes ... ok
+test query::tests::search_operators_and_punctuation_are_quoted ... ok
+test store::tests::index_store_is_object_safe_and_exercises_all_methods ... ok
+test query::tests::internal_whitespace_stays_inside_the_quotes ... ok
+test paths::tests::project_key_for_path_reports_missing_path ... ok
+test paths::tests::windows_path_spellings_share_one_project_key ... ok
+test query::tests::empty_and_whitespace_terms_return_none ... ok
+test query::tests::terms_are_normalized_to_unicode_nfc ... ok
+test store::tests::store_error_display_formats_each_variant ... ok
+test paths::tests::project_key_for_path_canonicalizes_relative_and_parent_segments ... ok
+test paths::tests::project_key_for_path_resolves_symlink ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/7f5caa1229a63fda\out\vethal_sqlite-7f5caa1229a63fda.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sqlite_changed_pieces.rs (target\debug\build\vethal-sqlite/e4c9c0ec08eebc4d\out\sqlite_changed_pieces-e4c9c0ec08eebc4d.exe)
+
+running 9 tests
+test outline_same_line_missing_and_empty_symbol_ties_match_fresh ... ok
+test outline_same_line_ties_do_not_depend_on_chunk_id_history ... ok
+test reordered_duplicate_fingerprints_pair_by_start_line_order ... ok
+test fingerprint_encoding_separates_missing_empty_and_field_boundaries ... ok
+test replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts ... ok
+test failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts ... ok
+test identical_fingerprints_pair_in_order_when_copies_are_added_or_removed ... ok
+test sequence_of_edits_moves_renames_and_deletes_matches_fresh_index ... ok
+test matched_piece_updates_all_changed_metadata_without_replacing_chunk_id ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests\sqlite_ranking_wal.rs (target\debug\build\vethal-sqlite/533d657c1a24f002\out\sqlite_ranking_wal-533d657c1a24f002.exe)
+
+running 2 tests
+test many_replacements_and_removals_match_fresh_index_in_bm25_scores ... ok
+test wal_stays_bounded_over_250_replacements_that_change_every_piece ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+     Running tests\sqlite_search.rs (target\debug\build\vethal-sqlite/9cfe414449556563\out\sqlite_search-9cfe414449556563.exe)
+
+running 9 tests
+test find_name_normalizes_query_to_nfc_for_exact_matching ... ok
+test search_words_returns_empty_for_empty_terms_whitespace_or_zero_limit ... ok
+test search_words_orders_by_bm25_weights_then_path_and_line ... ok
+test search_words_applies_limit_path_prefix_and_nfc_normalization ... ok
+test find_name_reports_total_overflow_and_applies_limits ... ok
+test find_name_applies_path_prefix_scope_inside_each_tier ... ok
+test search_words_escapes_punctuation_and_returns_code ... ok
+test find_name_tiers_stop_at_first_match_and_skip_short_trigram ... ok
+test find_name_handles_quotes_punctuation_and_operators_without_syntax_errors ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests\sqlite_store.rs (target\debug\build\vethal-sqlite/3c926acc14dc9059\out\sqlite_store-3c926acc14dc9059.exe)
+
+running 12 tests
+test open_rejects_missing_or_empty_meta_when_any_index_table_exists ... ok
+test failed_metadata_insert_rolls_back_schema_creation ... ok
+test concurrent_open_of_fresh_database_creates_one_complete_metadata_set ... ok
+test schema_and_metadata_match_the_design ... ok
+test reopen_with_different_project_root_preserves_existing_meta ... ok
+test open_rejects_valid_metadata_when_a_required_table_is_missing ... ok
+test reopen_preserves_existing_index_and_metadata ... ok
+test open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta ... ok
+test replace_with_empty_pieces_clears_piece_and_fts_rows ... ok
+test remove_file_cleans_rows_and_missing_path_is_noop ... ok
+test failed_first_insert_rolls_back_everything ... ok
+test first_replace_persists_file_outline_bodies_and_search_rows ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests\sqlite_version.rs (target\debug\build\vethal-sqlite/43348a196142189f\out\sqlite_version-43348a196142189f.exe)
+
+running 1 test
+test runtime_sqlite_is_at_least_3_54 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vethal_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vethal_sqlite
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit_code=0
