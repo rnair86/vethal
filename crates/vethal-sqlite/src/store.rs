@@ -41,7 +41,7 @@ impl SqliteIndexStore {
         let connection = Connection::open(&db_path).map_err(map_sqlite)?;
         schema::configure_writer(&connection).map_err(map_sqlite)?;
         schema::create_schema(&connection).map_err(map_sqlite)?;
-        schema::write_meta(&connection, project_root).map_err(map_sqlite)?;
+        schema::initialize_meta(&connection, project_root)?;
 
         Ok(Self {
             db_path,
@@ -68,7 +68,7 @@ impl SqliteIndexStore {
     }
 }
 
-fn map_sqlite(error: rusqlite::Error) -> StoreError {
+pub(crate) fn map_sqlite(error: rusqlite::Error) -> StoreError {
     match error {
         rusqlite::Error::SqliteFailure(failure, _)
             if matches!(
@@ -169,7 +169,7 @@ fn upsert_file(tx: &Transaction<'_>, file: &FileRecord) -> Result<i64, StoreErro
     .map_err(map_sqlite)
 }
 
-fn load_stored_chunks(tx: &Transaction<'_>, file_id: i64) -> Result<Vec<StoredPiece>, StoreError> {
+fn load_stored_pieces(tx: &Transaction<'_>, file_id: i64) -> Result<Vec<StoredPiece>, StoreError> {
     let mut stmt = tx
         .prepare(
             "SELECT chunk_id, symbol_name, symbol_tail, trait_name, chunk_kind,
@@ -199,34 +199,34 @@ fn load_stored_chunks(tx: &Transaction<'_>, file_id: i64) -> Result<Vec<StoredPi
         })
         .map_err(map_sqlite)?;
     let stored: Vec<StoredPiece> = rows.collect::<Result<Vec<_>, _>>().map_err(map_sqlite)?;
-    if let Some(chunk) = stored.iter().find(|chunk| chunk.fingerprint.len() != 32) {
+    if let Some(piece) = stored.iter().find(|piece| piece.fingerprint.len() != 32) {
         return Err(StoreError::Corrupted(format!(
-            "invalid fingerprint length {} for chunk {}",
-            chunk.fingerprint.len(),
-            chunk.chunk_id
+            "invalid fingerprint length {} for stored piece {}",
+            piece.fingerprint.len(),
+            piece.chunk_id
         )));
     }
     Ok(stored)
 }
 
-/// Decides which stored chunks can be kept for the new file contents.
+/// Decides which stored pieces can be kept for the new file contents.
 ///
 /// `stored` is ordered by `start_line, chunk_id`; `new_fingerprints` is ordered
 /// by `start_line` with ties kept in input order. Returns one entry per new
-/// piece: `Some(index)` of the stored chunk to reuse, or `None` when the piece
+/// piece: `Some(index)` of the stored piece to reuse, or `None` when the piece
 /// is new or changed.
 fn match_changed_pieces(
     stored: &[StoredPiece],
     new_fingerprints: &[[u8; 32]],
 ) -> Vec<Option<usize>> {
-    // Pair each new piece with the first unused stored chunk that has the same
+    // Pair each new piece with the first unused stored piece that has the same
     // fingerprint, keeping start_line order. Unmatched pieces get None.
     let mut used = vec![false; stored.len()];
     new_fingerprints
         .iter()
         .map(|fingerprint| {
-            let index = stored.iter().enumerate().position(|(index, chunk)| {
-                !used[index] && chunk.fingerprint.as_slice() == fingerprint.as_slice()
+            let index = stored.iter().enumerate().position(|(index, piece)| {
+                !used[index] && piece.fingerprint.as_slice() == fingerprint.as_slice()
             })?;
             used[index] = true;
             Some(index)
@@ -234,7 +234,7 @@ fn match_changed_pieces(
         .collect()
 }
 
-fn update_chunk_metadata(
+fn update_piece_metadata(
     tx: &Transaction<'_>,
     chunk_id: i64,
     info: &PieceInfo,
@@ -263,7 +263,7 @@ fn update_chunk_metadata(
     Ok(())
 }
 
-fn delete_chunk_rows(tx: &Transaction<'_>, chunk_id: i64) -> Result<(), StoreError> {
+fn delete_piece_rows(tx: &Transaction<'_>, chunk_id: i64) -> Result<(), StoreError> {
     // FTS5 ignores ON DELETE CASCADE, so remove its rows explicitly before
     // deleting the chunk row (which cascades to chunk_bodies).
     tx.execute("DELETE FROM chunks_fts WHERE rowid = ?1", params![chunk_id])
@@ -368,7 +368,7 @@ impl IndexStore for SqliteIndexStore {
             .map_err(map_sqlite)?;
 
         let file_id = upsert_file(&tx, file)?;
-        let stored = load_stored_chunks(&tx, file_id)?;
+        let stored = load_stored_pieces(&tx, file_id)?;
 
         let mut new_order: Vec<usize> = (0..prepared.len()).collect();
         new_order.sort_by_key(|&index| (prepared[index].piece.info.start_line, index));
@@ -393,14 +393,14 @@ impl IndexStore for SqliteIndexStore {
                 reused[stored_index] = true;
                 let old = &stored[stored_index];
                 if !old.metadata_matches(&prepared_piece.piece.info) {
-                    update_chunk_metadata(&tx, old.chunk_id, &prepared_piece.piece.info)?;
+                    update_piece_metadata(&tx, old.chunk_id, &prepared_piece.piece.info)?;
                 }
             }
         }
 
         for (stored_index, old) in stored.iter().enumerate() {
             if !reused[stored_index] {
-                delete_chunk_rows(&tx, old.chunk_id)?;
+                delete_piece_rows(&tx, old.chunk_id)?;
             }
         }
 
@@ -508,6 +508,8 @@ impl IndexStore for SqliteIndexStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(map_sqlite)
     }
 
+    // Issue 4 explicitly keeps search execution out of scope and asks for
+    // minimal empty results until query wiring lands in Milestone 1.4.
     fn find_name(
         &self,
         _name: &str,

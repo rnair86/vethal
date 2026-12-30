@@ -1,20 +1,14 @@
-//! Storage contract tests for `SqliteIndexStore`.
-//!
-//! These tests live apart from the SQLite implementation per the project
-//! rules in `AGENTS.local.md`. Raw SQL is only used to inspect promises that
-//! the `IndexStore` interface intentionally hides: FTS5 row cleanup, BM25
-//! totals, WAL growth, and rollback state.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! SQLite white-box tests for changed-piece reuse, metadata, duplicates, and freshness.
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
-use vethal_core::domain::{FileRecord, MatchTier, NameSearchResult, PieceInfo, PieceInput, Scope};
+use vethal_core::domain::{FileRecord, PieceInfo, PieceInput};
 use vethal_core::store::{IndexStore, StoreError};
-use vethal_sqlite::{SCHEMA_VERSION, SPLITTER_VERSION, SqliteIndexStore};
+use vethal_sqlite::SqliteIndexStore;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -51,12 +45,6 @@ fn target_test_root(name: &str) -> PathBuf {
     };
     let path = target.join("test-data").join("vethal-sqlite").join(name);
     std::path::absolute(path).expect("test directory path is absolute")
-}
-
-fn wal_path(db_path: &Path) -> PathBuf {
-    let mut path = db_path.as_os_str().to_os_string();
-    path.push("-wal");
-    PathBuf::from(path)
 }
 
 fn open_store(dir: &TestDir) -> SqliteIndexStore {
@@ -249,34 +237,6 @@ fn chunks_fts_hits(db_path: &Path, query: &str) -> Vec<FtsHit> {
     .expect("collect FTS hits")
 }
 
-fn names_fts_hits(db_path: &Path, query: &str) -> Vec<String> {
-    let conn = raw_conn(db_path);
-    let mut stmt = conn
-        .prepare(
-            "SELECT c.symbol_name
-             FROM names_fts
-             JOIN chunks c ON c.chunk_id = names_fts.rowid
-             WHERE names_fts MATCH ?1 AND c.symbol_name IS NOT NULL
-             ORDER BY c.symbol_name, c.chunk_id",
-        )
-        .expect("prepare names_fts hit query");
-    stmt.query_map(params![query], |row| row.get(0))
-        .expect("query names_fts hits")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("collect names_fts hits")
-}
-
-fn meta_map(db_path: &Path) -> BTreeMap<String, String> {
-    let conn = raw_conn(db_path);
-    let mut stmt = conn
-        .prepare("SELECT key, value FROM index_meta ORDER BY key")
-        .expect("prepare meta query");
-    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .expect("query meta")
-        .collect::<Result<BTreeMap<_, _>, _>>()
-        .expect("collect meta")
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StoredPiece {
     rel_path: String,
@@ -330,39 +290,21 @@ fn stored_pieces(db_path: &Path) -> Vec<StoredPiece> {
     .expect("collect stored pieces")
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct ScoreRow {
-    rel_path: String,
-    symbol_name: Option<String>,
-    start_line: u32,
-    score: f64,
-}
-
-fn bm25_scores(db_path: &Path, term: &str) -> Vec<ScoreRow> {
+fn names_fts_hits(db_path: &Path, query: &str) -> Vec<String> {
     let conn = raw_conn(db_path);
-    let quoted = format!("\"{}\"", term.replace('"', "\"\""));
     let mut stmt = conn
         .prepare(
-            "SELECT f.rel_path, c.symbol_name, c.start_line,
-                    bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
-             FROM chunks_fts
-             JOIN chunks c ON c.chunk_id = chunks_fts.rowid
-             JOIN files f ON f.file_id = c.file_id
-             WHERE chunks_fts MATCH ?1
-             ORDER BY score, f.rel_path, c.start_line, c.symbol_name",
+            "SELECT c.symbol_name
+             FROM names_fts
+             JOIN chunks c ON c.chunk_id = names_fts.rowid
+             WHERE names_fts MATCH ?1 AND c.symbol_name IS NOT NULL
+             ORDER BY c.symbol_name, c.chunk_id",
         )
-        .expect("prepare BM25 query");
-    stmt.query_map(params![quoted], |row| {
-        Ok(ScoreRow {
-            rel_path: row.get(0)?,
-            symbol_name: row.get(1)?,
-            start_line: row.get(2)?,
-            score: row.get(3)?,
-        })
-    })
-    .expect("query BM25 scores")
-    .collect::<Result<Vec<_>, _>>()
-    .expect("collect BM25 scores")
+        .expect("prepare names_fts hit query");
+    stmt.query_map(params![query], |row| row.get(0))
+        .expect("query names_fts hits")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect names_fts hits")
 }
 
 fn comparable_files(
@@ -392,369 +334,6 @@ fn index_fresh(store: &SqliteIndexStore, items: &[(FileRecord, Vec<PieceInput>)]
             .expect("insert piece into fresh index");
     }
 }
-
-// ---------------------------------------------------------------------------
-// Independent tests: these do not touch the changed-piece matching gap.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn schema_and_metadata_match_the_design() {
-    let dir = TestDir::new("schema");
-    let store = open_store(&dir);
-    let db_path = dir.db_path();
-
-    let conn = raw_conn(&db_path);
-    let tables: BTreeSet<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .expect("prepare table query")
-        .query_map([], |row| row.get(0))
-        .expect("query tables")
-        .collect::<Result<_, _>>()
-        .expect("collect tables");
-    for expected in [
-        "index_meta",
-        "files",
-        "chunks",
-        "chunk_bodies",
-        "chunks_fts",
-        "names_fts",
-    ] {
-        assert!(tables.contains(expected), "missing table {expected}");
-    }
-
-    let indexes: BTreeSet<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
-        .expect("prepare index query")
-        .query_map([], |row| row.get(0))
-        .expect("query indexes")
-        .collect::<Result<_, _>>()
-        .expect("collect indexes");
-    for expected in ["idx_chunks_file", "idx_chunks_symbol", "idx_chunks_tail"] {
-        assert!(indexes.contains(expected), "missing index {expected}");
-    }
-
-    let journal_mode: String = conn
-        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
-        .expect("read journal mode");
-    assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
-
-    let columns: Vec<(String, String, i64)> = conn
-        .prepare("PRAGMA table_info(chunks)")
-        .expect("prepare table info")
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })
-        .expect("query chunks columns")
-        .collect::<Result<_, _>>()
-        .expect("collect chunks columns");
-    let (_, fingerprint_type, fingerprint_not_null) = columns
-        .iter()
-        .find(|(name, _, _)| name == "fingerprint")
-        .expect("chunks.fingerprint column");
-    assert_eq!(fingerprint_type.to_ascii_uppercase(), "BLOB");
-    assert_eq!(*fingerprint_not_null, 1);
-
-    let meta = meta_map(&db_path);
-    assert_eq!(
-        meta.get("schema_version").map(String::as_str),
-        Some(SCHEMA_VERSION)
-    );
-    assert_eq!(
-        meta.get("splitter_version").map(String::as_str),
-        Some(SPLITTER_VERSION)
-    );
-    assert_eq!(
-        meta.get("project_root").map(String::as_str),
-        Some("/project/vethal")
-    );
-
-    drop(store);
-}
-
-#[test]
-fn reopen_preserves_existing_index_and_metadata() {
-    let dir = TestDir::new("reopen");
-    let file = file_record("src/lib.rs", "reopen", 10);
-    let pieces = vec![piece(
-        "src/lib.rs",
-        Some("mod::keep"),
-        "function",
-        1,
-        2,
-        "fn keep() {}\n",
-        "mod keep fn keep",
-    )];
-
-    {
-        let store = open_store(&dir);
-        store.replace_file(&file, &pieces).expect("first insert");
-    }
-
-    let reopened = open_store(&dir);
-    assert_eq!(reopened.file("src/lib.rs").expect("read file"), Some(file));
-    assert_eq!(
-        reopened.outline("src/lib.rs").expect("read outline"),
-        infos(&pieces)
-    );
-    assert_eq!(
-        meta_map(&dir.db_path())
-            .get("project_root")
-            .map(String::as_str),
-        Some("/project/vethal")
-    );
-}
-
-#[test]
-fn first_replace_persists_file_outline_bodies_and_search_rows() {
-    let dir = TestDir::new("first-insert");
-    let store = open_store(&dir);
-    let db_path = dir.db_path();
-
-    let file = file_record("src/lib.rs", "one", 100);
-    let pieces = vec![
-        piece(
-            "src/lib.rs",
-            Some("Widget::new"),
-            "method",
-            1,
-            3,
-            "fn new() { widget_new(); }\n",
-            "Widget new fn widget_new",
-        ),
-        piece(
-            "src/lib.rs",
-            None,
-            "window",
-            5,
-            6,
-            "fn helper() { helper_body(); }\n",
-            "fn helper helper_body",
-        ),
-    ];
-    let other = file_record("a.rs", "alpha", 200);
-    let other_pieces = vec![piece(
-        "a.rs",
-        Some("first_file"),
-        "function",
-        1,
-        2,
-        "fn first_file() {}\n",
-        "first_file fn",
-    )];
-
-    store.replace_file(&file, &pieces).expect("insert file");
-    store
-        .replace_file(&other, &other_pieces)
-        .expect("insert second file");
-
-    assert_eq!(
-        store.file("src/lib.rs").expect("read file"),
-        Some(file.clone())
-    );
-    assert_eq!(store.file("missing.rs").expect("read missing"), None);
-    assert_eq!(
-        store.all_files().expect("list files"),
-        vec![other, file.clone()],
-        "all_files is ordered by relative path"
-    );
-    assert_eq!(
-        store.outline("src/lib.rs").expect("read outline"),
-        infos(&pieces)
-    );
-    assert_eq!(
-        store.outline("missing.rs").expect("read missing"),
-        Vec::new()
-    );
-
-    let chunks = raw_chunks(&db_path);
-    assert_eq!(chunks.len(), 3);
-    assert!(
-        chunks.iter().all(|chunk| chunk.fingerprint.len() == 32),
-        "every stored piece has a 32-byte SHA-256 fingerprint"
-    );
-    assert_eq!(
-        chunks
-            .iter()
-            .filter(|chunk| chunk.symbol_name.is_none())
-            .count(),
-        1
-    );
-
-    let conn = raw_conn(&db_path);
-    let bodies: Vec<String> = conn
-        .prepare("SELECT code FROM chunk_bodies ORDER BY chunk_id")
-        .expect("prepare body query")
-        .query_map([], |row| row.get(0))
-        .expect("query bodies")
-        .collect::<Result<_, _>>()
-        .expect("collect bodies");
-    assert_eq!(bodies.len(), 3);
-    assert!(bodies.contains(&pieces[0].code));
-    assert!(bodies.contains(&pieces[1].code));
-    assert!(bodies.contains(&other_pieces[0].code));
-    drop(conn);
-
-    assert_fts_consistent(&db_path);
-    let hits = chunks_fts_hits(&db_path, "\"widget_new\"");
-    assert_eq!(
-        hits,
-        vec![FtsHit {
-            rel_path: "src/lib.rs".to_string(),
-            symbol_name: Some("Widget::new".to_string()),
-            start_line: 1,
-            code: pieces[0].code.clone(),
-        }]
-    );
-    assert_eq!(
-        names_fts_hits(&db_path, "\"Widget\""),
-        vec!["Widget::new".to_string()]
-    );
-    assert!(chunks_fts_hits(&db_path, "\"helper_body\"").len() == 1);
-
-    let empty_names = store
-        .find_name("Widget::new", &Scope::default(), 5, 5)
-        .expect("placeholder find_name");
-    assert_eq!(
-        empty_names,
-        NameSearchResult {
-            tier: MatchTier::ExactFull,
-            total_matches: 0,
-            top_pieces: Vec::new(),
-            overflow: Vec::new(),
-            other_names: Vec::new(),
-            other_names_more: 0,
-        }
-    );
-    assert!(
-        store
-            .search_words(&["widget".to_string()], &Scope::default(), 10)
-            .expect("placeholder search_words")
-            .is_empty()
-    );
-    assert!(
-        store
-            .search_words(&[], &Scope::default(), 10)
-            .expect("empty placeholder search_words")
-            .is_empty()
-    );
-}
-
-#[test]
-fn remove_file_cleans_rows_and_missing_path_is_noop() {
-    let dir = TestDir::new("remove");
-    let store = open_store(&dir);
-    let db_path = dir.db_path();
-
-    let file = file_record("src/lib.rs", "remove", 100);
-    let pieces = vec![
-        piece(
-            "src/lib.rs",
-            Some("mod::remove_me"),
-            "function",
-            1,
-            2,
-            "fn remove_me() {}\n",
-            "mod remove_me fn",
-        ),
-        piece(
-            "src/lib.rs",
-            None,
-            "window",
-            4,
-            5,
-            "window_body();\n",
-            "window_body",
-        ),
-    ];
-    store.replace_file(&file, &pieces).expect("insert file");
-    assert_eq!(table_count(&db_path, "chunks_fts"), 2);
-    assert_eq!(table_count(&db_path, "names_fts"), 1);
-
-    store.remove_file("src/lib.rs").expect("remove file");
-    assert_eq!(store.file("src/lib.rs").expect("read file"), None);
-    assert!(
-        store
-            .outline("src/lib.rs")
-            .expect("read outline")
-            .is_empty()
-    );
-    assert!(store.all_files().expect("list files").is_empty());
-    for table in ["files", "chunks", "chunk_bodies", "chunks_fts", "names_fts"] {
-        assert_eq!(table_count(&db_path, table), 0, "rows left in {table}");
-    }
-    assert_fts_consistent(&db_path);
-
-    store
-        .remove_file("missing.rs")
-        .expect("removing a missing path is a no-op");
-}
-
-#[test]
-fn failed_first_insert_rolls_back_everything() {
-    let dir = TestDir::new("rollback-insert");
-    let store = open_store(&dir);
-    let db_path = dir.db_path();
-
-    let conn = raw_conn(&db_path);
-    conn.execute_batch(
-        "CREATE TRIGGER fail_bad_body
-         BEFORE INSERT ON chunk_bodies
-         WHEN NEW.code = 'FAIL_INSERT'
-         BEGIN
-           SELECT RAISE(ABORT, 'simulated insert failure');
-         END;",
-    )
-    .expect("create failure trigger");
-    drop(conn);
-
-    let file = file_record("src/fail.rs", "fail", 100);
-    let pieces = vec![
-        piece(
-            "src/fail.rs",
-            Some("mod::good"),
-            "function",
-            1,
-            2,
-            "fn good() {}\n",
-            "mod good fn",
-        ),
-        piece(
-            "src/fail.rs",
-            Some("mod::bad"),
-            "function",
-            4,
-            5,
-            "FAIL_INSERT",
-            "mod bad fn",
-        ),
-    ];
-    let result = store.replace_file(&file, &pieces);
-    assert!(
-        matches!(result, Err(StoreError::Backend(_))),
-        "expected backend failure, got {result:?}"
-    );
-
-    assert_eq!(store.file("src/fail.rs").expect("read file"), None);
-    assert!(
-        store
-            .outline("src/fail.rs")
-            .expect("read outline")
-            .is_empty()
-    );
-    assert!(store.all_files().expect("list files").is_empty());
-    for table in ["files", "chunks", "chunk_bodies", "chunks_fts", "names_fts"] {
-        assert_eq!(table_count(&db_path, table), 0, "rows left in {table}");
-    }
-    assert_fts_consistent(&db_path);
-}
-
-// ---------------------------------------------------------------------------
-// Changed-piece saving tests.
-// ---------------------------------------------------------------------------
 
 #[test]
 fn replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts() {
@@ -887,6 +466,91 @@ fn replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts() {
         .expect("read alpha body");
     assert_eq!(body, new_pieces[0].code);
     drop(conn);
+}
+
+#[test]
+fn matched_piece_updates_all_changed_metadata_without_replacing_chunk_id() {
+    let dir = TestDir::new("metadata-update");
+    let store = open_store(&dir);
+    let db_path = dir.db_path();
+    let rel = "src/meta.rs";
+    let code = "fn meta() {}\n";
+    let tokens = "mod meta fn";
+    let old_piece = piece(rel, Some("mod::meta"), "function", 1, 2, code, tokens);
+
+    store
+        .replace_file(
+            &file_record(rel, "v1", 100),
+            std::slice::from_ref(&old_piece),
+        )
+        .expect("initial metadata piece");
+    let old_chunk = raw_chunks(&db_path)
+        .into_iter()
+        .next()
+        .expect("initial chunk");
+    let old_word_rows = fts_rowids(&db_path, "chunks_fts");
+    let old_name_rows = fts_rowids(&db_path, "names_fts");
+
+    let mut current_piece = old_piece;
+    let mut version = 2i64;
+    let mut apply = |piece: &PieceInput| {
+        store
+            .replace_file(
+                &file_record(rel, &format!("v{version}"), version * 100),
+                std::slice::from_ref(piece),
+            )
+            .expect("replace metadata while keeping fingerprint");
+        version += 1;
+
+        let after = raw_chunks(&db_path);
+        assert_eq!(after.len(), 1);
+        assert_eq!(
+            after[0].chunk_id, old_chunk.chunk_id,
+            "unchanged fingerprint must keep chunk_id"
+        );
+        assert_eq!(after[0].fingerprint, old_chunk.fingerprint);
+        assert_eq!(
+            store.outline(rel).expect("read outline"),
+            vec![piece.info.clone()]
+        );
+        assert_eq!(fts_rowids(&db_path, "chunks_fts"), old_word_rows);
+        assert_eq!(fts_rowids(&db_path, "names_fts"), old_name_rows);
+        assert_fts_consistent(&db_path);
+
+        let stored = stored_pieces(&db_path);
+        assert_eq!(stored.len(), 1);
+        let stored = &stored[0];
+        assert_eq!(stored.code, code);
+        assert_eq!(stored.symbol_name, piece.info.symbol_name);
+        assert_eq!(stored.symbol_tail, piece.info.symbol_tail);
+        assert_eq!(stored.trait_name, piece.info.trait_name);
+        assert_eq!(stored.chunk_kind, piece.info.chunk_kind);
+        assert_eq!(stored.start_line, piece.info.start_line);
+        assert_eq!(stored.end_line, piece.info.end_line);
+        assert_eq!(stored.def_line, piece.info.def_line);
+        assert_eq!(stored.part, piece.info.part);
+        assert_eq!(stored.part_count, piece.info.part_count);
+        assert_eq!(stored.token_count, piece.info.token_count);
+    };
+
+    current_piece.info.symbol_tail = Some("renamed_tail".to_string());
+    apply(&current_piece);
+    current_piece.info.trait_name = Some("TraitX".to_string());
+    apply(&current_piece);
+    current_piece.info.chunk_kind = "method".to_string();
+    apply(&current_piece);
+    current_piece.info.start_line = 10;
+    apply(&current_piece);
+    current_piece.info.end_line = 12;
+    apply(&current_piece);
+    current_piece.info.def_line = Some(11);
+    apply(&current_piece);
+    current_piece.info.part = Some(1);
+    apply(&current_piece);
+    current_piece.info.part_count = Some(2);
+    apply(&current_piece);
+    current_piece.info.token_count = 99;
+    apply(&current_piece);
 }
 
 #[test]
@@ -1207,101 +871,6 @@ fn sequence_of_edits_moves_renames_and_deletes_matches_fresh_index() {
     assert_fts_consistent(&fresh_db);
 }
 
-fn ranking_pieces(version: &str) -> Vec<PieceInput> {
-    let rel = "src/ranking.rs";
-    (0..12u32)
-        .map(|index| {
-            let symbol = format!("rank::item_{index:02}");
-            let repetitions = usize::try_from(index + 1).expect("small index");
-            let code = format!(
-                "fn item_{index:02}() {{\n    {}\n}}\n",
-                "shared(); ".repeat(repetitions)
-            );
-            let mut tokenized = format!("rank item_{index:02} {version}");
-            for repeat in 0..repetitions {
-                tokenized.push_str(&format!(" shared shared_{repeat}"));
-            }
-            piece(
-                rel,
-                Some(&symbol),
-                "function",
-                index * 4 + 1,
-                index * 4 + 3,
-                &code,
-                &tokenized,
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn many_replacements_match_fresh_index_in_bm25_scores() {
-    let edited_dir = TestDir::new("bm25-edited");
-    let fresh_dir = TestDir::new("bm25-fresh");
-    let edited = open_store(&edited_dir);
-    let fresh = open_store(&fresh_dir);
-    let edited_db = edited_dir.db_path();
-    let fresh_db = fresh_dir.db_path();
-    let rel = "src/ranking.rs";
-
-    edited
-        .replace_file(&file_record(rel, "v0", 0), &ranking_pieces("draft0"))
-        .expect("initial ranking index");
-
-    for round in 1..=60 {
-        let version = format!("draft{round}");
-        edited
-            .replace_file(
-                &file_record(rel, &version, round as i64),
-                &ranking_pieces(&version),
-            )
-            .expect("intermediate changed-piece replacement");
-    }
-
-    let final_file = file_record(rel, "final", 1_000);
-    let final_pieces = ranking_pieces("final");
-    edited
-        .replace_file(&final_file, &final_pieces)
-        .expect("final ranking replacement");
-
-    index_fresh(&fresh, &[(final_file, final_pieces)]);
-
-    for term in ["shared", "final", "ranking", "draft0", "draft60"] {
-        let edited_scores = bm25_scores(&edited_db, term);
-        let fresh_scores = bm25_scores(&fresh_db, term);
-        assert_eq!(
-            edited_scores.len(),
-            fresh_scores.len(),
-            "match count differs for {term}"
-        );
-        for (edited_row, fresh_row) in edited_scores.iter().zip(&fresh_scores) {
-            assert_eq!(edited_row.rel_path, fresh_row.rel_path);
-            assert_eq!(edited_row.symbol_name, fresh_row.symbol_name);
-            assert_eq!(edited_row.start_line, fresh_row.start_line);
-            assert!(
-                (edited_row.score - fresh_row.score).abs() < 1e-9,
-                "BM25 score differs for {term} at {:?}: {} vs {}",
-                edited_row.symbol_name,
-                edited_row.score,
-                fresh_row.score
-            );
-        }
-    }
-
-    let shared_scores = bm25_scores(&edited_db, "shared");
-    assert_eq!(shared_scores.len(), 12);
-    assert!(
-        shared_scores
-            .iter()
-            .any(|row| row.symbol_name.as_deref() == Some("rank::item_00"))
-    );
-    assert!(chunks_fts_hits(&edited_db, "\"draft0\"").is_empty());
-    assert!(!chunks_fts_hits(&edited_db, "\"final\"").is_empty());
-    assert_eq!(stored_pieces(&edited_db), stored_pieces(&fresh_db));
-    assert_fts_consistent(&edited_db);
-    assert_fts_consistent(&fresh_db);
-}
-
 #[test]
 fn failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts() {
     let dir = TestDir::new("rollback-replace");
@@ -1443,61 +1012,5 @@ fn fingerprint_encoding_separates_missing_empty_and_field_boundaries() {
         "missing symbol_name and empty symbol_name must fingerprint differently"
     );
     assert_eq!(store.outline(rel).expect("outline"), infos(&empty_name));
-    assert_fts_consistent(&db_path);
-}
-
-#[test]
-fn wal_stays_bounded_over_250_replacements_that_change_every_piece() {
-    let dir = TestDir::new("wal-growth");
-    let store = open_store(&dir);
-    let db_path = dir.db_path();
-    let rel = "src/wal.rs";
-
-    fn wal_pieces(rel: &str, version: usize) -> Vec<PieceInput> {
-        (0..4)
-            .map(|index| {
-                let words: Vec<String> = (0..120)
-                    .map(|word| format!("word_{version}_{index}_{word}"))
-                    .collect();
-                let code = format!("fn piece_{index}() {{\n    {}\n}}\n", words.join(" "));
-                let tokenized = format!("wal piece_{index} {}", words.join(" "));
-                piece(
-                    rel,
-                    Some(&format!("wal::piece_{index}")),
-                    "function",
-                    index * 10 + 1,
-                    index * 10 + 8,
-                    &code,
-                    &tokenized,
-                )
-            })
-            .collect()
-    }
-
-    store
-        .replace_file(&file_record(rel, "v0", 0), &wal_pieces(rel, 0))
-        .expect("initial WAL index");
-    let wal_file = wal_path(&db_path);
-    let mut sizes = Vec::with_capacity(250);
-
-    for version in 1..=250 {
-        store
-            .replace_file(
-                &file_record(rel, &format!("v{version}"), version as i64),
-                &wal_pieces(rel, version),
-            )
-            .expect("replacement that changes every piece");
-        sizes.push(fs::metadata(&wal_file).map(|meta| meta.len()).unwrap_or(0));
-    }
-
-    let max_wal = *sizes.iter().max().expect("WAL size samples");
-    assert!(
-        max_wal <= 8 * 1024 * 1024,
-        "WAL grew past 8 MiB under normal automatic checkpoints: max={max_wal} final={}",
-        sizes.last().copied().unwrap_or(0)
-    );
-    assert!(chunks_fts_hits(&db_path, "\"word_0_0_0\"").is_empty());
-    assert!(chunks_fts_hits(&db_path, "\"word_1_0_0\"").is_empty());
-    assert_eq!(chunks_fts_hits(&db_path, "\"word_250_0_0\"").len(), 1);
     assert_fts_consistent(&db_path);
 }

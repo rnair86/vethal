@@ -1,8 +1,12 @@
 //! SQLite schema constants, pragma setup, and idempotent DDL creation.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
+use vethal_core::store::StoreError;
+
+use crate::store::map_sqlite;
 
 /// Current index schema version stored in `index_meta`.
 pub const SCHEMA_VERSION: &str = "1";
@@ -82,14 +86,59 @@ pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA_SQL)
 }
 
-/// Stores the schema, splitter, and project metadata keys.
-pub(crate) fn write_meta(conn: &Connection, project_root: &str) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "INSERT INTO index_meta (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    )?;
-    stmt.execute(params!["schema_version", SCHEMA_VERSION])?;
-    stmt.execute(params!["splitter_version", SPLITTER_VERSION])?;
-    stmt.execute(params!["project_root", project_root])?;
+fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
+    let mut stmt = conn.prepare("SELECT key, value FROM index_meta ORDER BY key")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+/// Initializes metadata once for a new database; existing metadata is validated
+/// and never rewritten, so incompatible indexes are left intact for recovery.
+pub(crate) fn initialize_meta(conn: &Connection, project_root: &str) -> Result<(), StoreError> {
+    let meta = read_meta(conn).map_err(map_sqlite)?;
+    if meta.is_empty() {
+        let mut stmt = conn
+            .prepare("INSERT INTO index_meta (key, value) VALUES (?1, ?2)")
+            .map_err(map_sqlite)?;
+        stmt.execute(params!["schema_version", SCHEMA_VERSION])
+            .map_err(map_sqlite)?;
+        stmt.execute(params!["splitter_version", SPLITTER_VERSION])
+            .map_err(map_sqlite)?;
+        stmt.execute(params!["project_root", project_root])
+            .map_err(map_sqlite)?;
+        return Ok(());
+    }
+
+    match meta.get("schema_version") {
+        Some(version) if version == SCHEMA_VERSION => {}
+        Some(version) => {
+            return Err(StoreError::VersionMismatch(format!(
+                "expected schema version {SCHEMA_VERSION}, found {version}"
+            )));
+        }
+        None => {
+            return Err(StoreError::Corrupted(
+                "index_meta is missing schema_version".to_string(),
+            ));
+        }
+    }
+    match meta.get("splitter_version") {
+        Some(version) if version == SPLITTER_VERSION => {}
+        Some(version) => {
+            return Err(StoreError::VersionMismatch(format!(
+                "expected splitter version {SPLITTER_VERSION}, found {version}"
+            )));
+        }
+        None => {
+            return Err(StoreError::Corrupted(
+                "index_meta is missing splitter_version".to_string(),
+            ));
+        }
+    }
+    if !meta.contains_key("project_root") {
+        return Err(StoreError::Corrupted(
+            "index_meta is missing project_root".to_string(),
+        ));
+    }
     Ok(())
 }
