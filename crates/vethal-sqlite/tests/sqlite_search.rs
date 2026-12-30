@@ -1,0 +1,702 @@
+//! SQLite integration tests for safe FTS5 search queries.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use vethal_core::domain::{FileRecord, MatchTier, Piece, PieceInfo, PieceInput, Scope};
+use vethal_core::store::IndexStore;
+use vethal_sqlite::SqliteIndexStore;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let target = match std::env::var_os("CARGO_TARGET_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target"),
+        };
+        let path = target
+            .join("test-data")
+            .join("vethal-sqlite")
+            .join(format!("{name}-{}-{id}", std::process::id()));
+        let path = std::path::absolute(path).expect("test directory path is absolute");
+        fs::create_dir_all(&path).expect("create test directory under target");
+        Self { path }
+    }
+
+    fn db_path(&self) -> PathBuf {
+        self.path.join("index-v1.db")
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn open_store(dir: &TestDir) -> SqliteIndexStore {
+    SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open SQLite store")
+}
+
+fn file_record(rel_path: &str, marker: &str, indexed_at: i64) -> FileRecord {
+    FileRecord {
+        rel_path: rel_path.to_string(),
+        sha256: format!("sha256-{marker}"),
+        size: marker.len() as u64,
+        mtime_ns: 1_700_000_000_000_000_000 + indexed_at,
+        language: Some("Rust".to_string()),
+        generated: false,
+        indexed_at,
+    }
+}
+
+fn piece(
+    rel_path: &str,
+    symbol_name: Option<&str>,
+    kind: &str,
+    start_line: u32,
+    end_line: u32,
+    code: &str,
+    tokenized_code: &str,
+) -> PieceInput {
+    let symbol_tail = symbol_name
+        .and_then(|name| name.rsplit("::").next())
+        .map(str::to_string);
+    PieceInput {
+        info: PieceInfo {
+            rel_path: rel_path.to_string(),
+            symbol_name: symbol_name.map(str::to_string),
+            symbol_tail,
+            trait_name: None,
+            chunk_kind: kind.to_string(),
+            start_line,
+            end_line,
+            def_line: Some(start_line),
+            part: None,
+            part_count: None,
+            token_count: (code.len() as f64 / 3.5).ceil() as u32,
+        },
+        code: code.to_string(),
+        tokenized_code: tokenized_code.to_string(),
+    }
+}
+
+fn as_piece(input: &PieceInput) -> Piece {
+    Piece {
+        info: input.info.clone(),
+        code: input.code.clone(),
+    }
+}
+
+fn insert_file(store: &SqliteIndexStore, rel_path: &str, pieces: &[PieceInput], marker: &str) {
+    store
+        .replace_file(&file_record(rel_path, marker, 1), pieces)
+        .expect("insert indexed test file");
+}
+
+struct CoreFixture {
+    evaluate: PieceInput,
+    foo_bar: PieceInput,
+    flags: PieceInput,
+}
+
+fn seed_core_fixture(store: &SqliteIndexStore) -> CoreFixture {
+    let policy_rel = "src/policy.rs";
+    let evaluate = piece(
+        policy_rel,
+        Some("PolicyEngine::evaluate"),
+        "method",
+        10,
+        14,
+        "fn evaluate(&self) -> bool {\n    self.allowed()\n}\n",
+        "PolicyEngine evaluate fn evaluate self allowed policy",
+    );
+    let policy_new = piece(
+        policy_rel,
+        Some("PolicyEngine::new"),
+        "method",
+        1,
+        4,
+        "fn new() -> Self {\n    Self\n}\n",
+        "PolicyEngine new fn policy",
+    );
+    let a_b = piece(
+        policy_rel,
+        Some("A::b"),
+        "function",
+        20,
+        22,
+        "fn b() {}\n",
+        "A b fn",
+    );
+    let foo_bar = piece(
+        policy_rel,
+        Some("foo\"bar"),
+        "function",
+        25,
+        27,
+        "fn foo_bar() {}\n",
+        "foo bar fn",
+    );
+    let cafe_run = piece(
+        policy_rel,
+        Some("caf\u{00e9}::run"),
+        "function",
+        30,
+        32,
+        "fn run() {}\n",
+        "caf\u{00e9} run fn",
+    );
+    let type_ab = piece(
+        policy_rel,
+        Some("Type::ab"),
+        "method",
+        40,
+        42,
+        "fn ab() {}\n",
+        "Type ab fn",
+    );
+    let alphabet_go = piece(
+        policy_rel,
+        Some("Alphabet::go"),
+        "method",
+        45,
+        47,
+        "fn go() {}\n",
+        "Alphabet go fn",
+    );
+    insert_file(
+        store,
+        policy_rel,
+        &[
+            evaluate.clone(),
+            policy_new,
+            a_b,
+            foo_bar.clone(),
+            cafe_run,
+            type_ab,
+            alphabet_go,
+        ],
+        "policy-v1",
+    );
+
+    let operators_rel = "src/operators.rs";
+    let flags = piece(
+        operators_rel,
+        Some("Operator::flags"),
+        "function",
+        1,
+        3,
+        "fn flags() {}\n",
+        "NOT -flag a*b operator flags",
+    );
+    let wildcard = piece(
+        operators_rel,
+        Some("Operator::wildcard"),
+        "function",
+        5,
+        7,
+        "fn wildcard() {}\n",
+        "*wildcard* operator wildcard",
+    );
+    let not_thing = piece(
+        operators_rel,
+        Some("NOT::thing"),
+        "function",
+        10,
+        12,
+        "fn thing() {}\n",
+        "NOT thing fn",
+    );
+    insert_file(
+        store,
+        operators_rel,
+        &[flags.clone(), wildcard, not_thing],
+        "operators-v1",
+    );
+
+    CoreFixture {
+        evaluate,
+        foo_bar,
+        flags,
+    }
+}
+
+#[test]
+fn search_words_escapes_punctuation_and_returns_code() {
+    let dir = TestDir::new("search-words-escape");
+    let store = open_store(&dir);
+    let fixture = seed_core_fixture(&store);
+    let scope = Scope::default();
+
+    let results = store
+        .search_words(&["PolicyEngine::evaluate".to_string()], &scope, 10)
+        .expect("search words with :: path");
+    assert_eq!(results, vec![as_piece(&fixture.evaluate)]);
+
+    let results = store
+        .search_words(&["foo\"bar".to_string()], &scope, 10)
+        .expect("search words with internal quote");
+    assert_eq!(results, vec![as_piece(&fixture.foo_bar)]);
+
+    let results = store
+        .search_words(
+            &["NOT".to_string(), "-flag".to_string(), "a*b".to_string()],
+            &scope,
+            10,
+        )
+        .expect("search words with FTS operators and punctuation");
+    assert_eq!(results, vec![as_piece(&fixture.flags)]);
+
+    let policy_scope = Scope {
+        path_prefix: Some("src/policy.rs".to_string()),
+        ..Scope::default()
+    };
+    let results = store
+        .search_words(&["A::b".to_string()], &policy_scope, 10)
+        .expect("search words with A::b");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].info.symbol_name.as_deref(), Some("A::b"));
+    assert_eq!(results[0].code, "fn b() {}\n");
+
+    let results = store
+        .search_words(&["*wildcard*".to_string()], &scope, 10)
+        .expect("search words with wildcard punctuation");
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].info.symbol_name.as_deref(),
+        Some("Operator::wildcard")
+    );
+    assert_eq!(results[0].code, "fn wildcard() {}\n");
+}
+
+#[test]
+fn search_words_returns_empty_for_empty_terms_whitespace_or_zero_limit() {
+    let dir = TestDir::new("search-words-empty");
+    let store = open_store(&dir);
+    seed_core_fixture(&store);
+    let scope = Scope::default();
+
+    assert_eq!(
+        store.search_words(&[], &scope, 10).expect("empty terms"),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .search_words(&["   ".to_string()], &scope, 10)
+            .expect("whitespace-only terms"),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .search_words(&["PolicyEngine::evaluate".to_string()], &scope, 0)
+            .expect("zero limit"),
+        Vec::new()
+    );
+}
+
+#[test]
+fn search_words_orders_by_bm25_weights_then_path_and_line() {
+    let dir = TestDir::new("search-words-order");
+    let store = open_store(&dir);
+
+    let path_rel = "src/needle.rs";
+    let path_piece = piece(
+        path_rel,
+        Some("PathPiece::run"),
+        "function",
+        1,
+        2,
+        "fn run() {}\n",
+        "PathPiece run",
+    );
+    let name_rel = "src/name.rs";
+    let name_piece = piece(
+        name_rel,
+        Some("Needle::run"),
+        "function",
+        1,
+        2,
+        "fn run() {}\n",
+        "NamePiece run",
+    );
+    let code_rel = "src/code.rs";
+    let code_piece = piece(
+        code_rel,
+        Some("CodePiece::run"),
+        "function",
+        1,
+        2,
+        "fn run() { need() }\n",
+        "CodePiece run needle",
+    );
+    insert_file(&store, path_rel, &[path_piece], "path");
+    insert_file(&store, name_rel, &[name_piece], "name");
+    insert_file(&store, code_rel, &[code_piece], "code");
+
+    let order: Vec<String> = store
+        .search_words(&["needle".to_string()], &Scope::default(), 10)
+        .expect("weighted search")
+        .into_iter()
+        .map(|piece| piece.info.rel_path)
+        .collect();
+    assert_eq!(order, vec!["src/name.rs", "src/needle.rs", "src/code.rs"]);
+
+    let shared_right = "src/shared_b.rs";
+    let shared_left = "src/shared_a.rs";
+    let shared_piece = |rel: &str, line: u32, body: &str| {
+        piece(
+            rel,
+            Some("Shared::share"),
+            "function",
+            line,
+            line + 1,
+            body,
+            "shared share",
+        )
+    };
+    let shared_a = shared_piece(shared_left, 5, "fn share_a() {}\n");
+    let shared_b_first = shared_piece(shared_right, 10, "fn share_b() {}\n");
+    let shared_b_second = shared_piece(shared_right, 30, "fn share_c() {}\n");
+    insert_file(
+        &store,
+        shared_right,
+        &[shared_b_first, shared_b_second],
+        "shared-b",
+    );
+    insert_file(&store, shared_left, &[shared_a], "shared-a");
+
+    let order: Vec<(String, u32)> = store
+        .search_words(&["shared".to_string()], &Scope::default(), 10)
+        .expect("tie-break search")
+        .into_iter()
+        .map(|piece| (piece.info.rel_path, piece.info.start_line))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("src/shared_a.rs".to_string(), 5),
+            ("src/shared_b.rs".to_string(), 10),
+            ("src/shared_b.rs".to_string(), 30),
+        ]
+    );
+}
+
+#[test]
+fn search_words_applies_limit_path_prefix_and_nfc_normalization() {
+    let dir = TestDir::new("search-words-scope");
+    let store = open_store(&dir);
+    seed_core_fixture(&store);
+
+    let shared_right = "src/shared_b.rs";
+    let shared_left = "src/shared_a.rs";
+    let shared_a = piece(
+        shared_left,
+        Some("Shared::share"),
+        "function",
+        1,
+        2,
+        "fn share_a() {}\n",
+        "shared share",
+    );
+    let shared_b_one = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        10,
+        11,
+        "fn share_b() {}\n",
+        "shared share",
+    );
+    let shared_b_two = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        30,
+        31,
+        "fn share_c() {}\n",
+        "shared share",
+    );
+    insert_file(
+        &store,
+        shared_right,
+        &[shared_b_one, shared_b_two],
+        "shared-b",
+    );
+    insert_file(&store, shared_left, &[shared_a], "shared-a");
+
+    let scoped = Scope {
+        path_prefix: Some("src/shared_b.rs".to_string()),
+        ..Scope::default()
+    };
+    let results = store
+        .search_words(&["shared".to_string()], &scoped, 10)
+        .expect("scoped search");
+    assert_eq!(results.len(), 2);
+    assert!(
+        results
+            .iter()
+            .all(|piece| piece.info.rel_path == shared_right)
+    );
+
+    let limited = store
+        .search_words(&["shared".to_string()], &Scope::default(), 2)
+        .expect("limited search");
+    assert_eq!(limited.len(), 2);
+    assert_eq!(limited[0].info.rel_path, shared_left);
+
+    let decomposed = "cafe\u{0301}";
+    let results = store
+        .search_words(&[decomposed.to_string()], &Scope::default(), 10)
+        .expect("NFC query search");
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].info.symbol_name.as_deref(),
+        Some("caf\u{00e9}::run")
+    );
+    assert_eq!(results[0].code, "fn run() {}\n");
+}
+
+#[test]
+fn find_name_tiers_stop_at_first_match_and_skip_short_trigram() {
+    let dir = TestDir::new("find-name-tiers");
+    let store = open_store(&dir);
+    let fixture = seed_core_fixture(&store);
+    let scope = Scope::default();
+
+    let exact_full = store
+        .find_name("PolicyEngine::evaluate", &scope, 5, 5)
+        .expect("exact full");
+    assert_eq!(exact_full.tier, MatchTier::ExactFull);
+    assert_eq!(exact_full.total_matches, 1);
+    assert_eq!(exact_full.top_pieces, vec![as_piece(&fixture.evaluate)]);
+    assert!(exact_full.overflow.is_empty());
+    assert!(exact_full.other_names.is_empty());
+    assert_eq!(exact_full.other_names_more, 0);
+
+    let exact_short = store
+        .find_name("evaluate", &scope, 5, 5)
+        .expect("exact short");
+    assert_eq!(exact_short.tier, MatchTier::ExactShort);
+    assert_eq!(exact_short.total_matches, 1);
+    assert_eq!(exact_short.top_pieces, vec![as_piece(&fixture.evaluate)]);
+
+    let partial = store.find_name("evalu", &scope, 5, 5).expect("partial");
+    assert_eq!(partial.tier, MatchTier::PartialName);
+    assert_eq!(partial.total_matches, 1);
+    assert_eq!(partial.top_pieces, vec![as_piece(&fixture.evaluate)]);
+
+    let missing = store
+        .find_name("PolicyEngine::missing", &scope, 5, 5)
+        .expect("missing");
+    assert_eq!(missing.total_matches, 0);
+    assert!(missing.top_pieces.is_empty());
+    assert!(missing.overflow.is_empty());
+
+    for blank in ["", "   \t"] {
+        let empty = store.find_name(blank, &scope, 5, 5).expect("blank name");
+        assert_eq!(empty.total_matches, 0);
+        assert!(empty.top_pieces.is_empty());
+        assert!(empty.overflow.is_empty());
+    }
+
+    let two_chars = store.find_name("ab", &scope, 5, 5).expect("two-char exact");
+    assert_eq!(two_chars.tier, MatchTier::ExactShort);
+    assert_eq!(two_chars.total_matches, 1);
+    assert_eq!(
+        two_chars.top_pieces[0].info.symbol_name.as_deref(),
+        Some("Type::ab")
+    );
+    assert_eq!(two_chars.top_pieces[0].code, "fn ab() {}\n");
+
+    let two_chars_partial_skipped = store
+        .find_name("et", &scope, 5, 5)
+        .expect("two-char skips trigram without error");
+    assert_eq!(two_chars_partial_skipped.total_matches, 0);
+    assert!(two_chars_partial_skipped.top_pieces.is_empty());
+
+    let three_chars_partial = store
+        .find_name("Alp", &scope, 5, 5)
+        .expect("three-char trigram");
+    assert_eq!(three_chars_partial.tier, MatchTier::PartialName);
+    assert_eq!(three_chars_partial.total_matches, 1);
+    assert_eq!(
+        three_chars_partial.top_pieces[0]
+            .info
+            .symbol_name
+            .as_deref(),
+        Some("Alphabet::go")
+    );
+}
+
+#[test]
+fn find_name_handles_quotes_punctuation_and_operators_without_syntax_errors() {
+    let dir = TestDir::new("find-name-punctuation");
+    let store = open_store(&dir);
+    let fixture = seed_core_fixture(&store);
+    let scope = Scope::default();
+
+    let a_b = store.find_name("A::b", &scope, 5, 5).expect("A::b");
+    assert_eq!(a_b.tier, MatchTier::ExactFull);
+    assert_eq!(a_b.total_matches, 1);
+    assert_eq!(a_b.top_pieces[0].code, "fn b() {}\n");
+
+    let quoted = store
+        .find_name("  foo\"bar  ", &scope, 5, 5)
+        .expect("quoted symbol");
+    assert_eq!(quoted.tier, MatchTier::ExactFull);
+    assert_eq!(quoted.total_matches, 1);
+    assert_eq!(quoted.top_pieces, vec![as_piece(&fixture.foo_bar)]);
+
+    let partial_not = store.find_name("NOT", &scope, 5, 5).expect("partial NOT");
+    assert_eq!(partial_not.tier, MatchTier::PartialName);
+    assert_eq!(partial_not.total_matches, 1);
+    assert_eq!(
+        partial_not.top_pieces[0].info.symbol_name.as_deref(),
+        Some("NOT::thing")
+    );
+
+    for query in ["-flag", "*wildcard*", "a*b", "OR", "AND"] {
+        store
+            .find_name(query, &scope, 5, 5)
+            .unwrap_or_else(|error| panic!("find_name({query:?}) failed: {error}"));
+    }
+}
+
+#[test]
+fn find_name_reports_total_overflow_and_applies_limits() {
+    let dir = TestDir::new("find-name-overflow");
+    let store = open_store(&dir);
+    let scope = Scope::default();
+
+    let shared_right = "src/shared_b.rs";
+    let shared_left = "src/shared_a.rs";
+    let shared_a = piece(
+        shared_left,
+        Some("Shared::share"),
+        "function",
+        1,
+        2,
+        "fn share_a() {}\n",
+        "shared share",
+    );
+    let shared_b_one = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        10,
+        11,
+        "fn share_b() {}\n",
+        "shared share",
+    );
+    let shared_b_two = piece(
+        shared_right,
+        Some("Shared::share"),
+        "function",
+        30,
+        31,
+        "fn share_c() {}\n",
+        "shared share",
+    );
+    insert_file(
+        &store,
+        shared_right,
+        &[shared_b_one.clone(), shared_b_two.clone()],
+        "shared-b",
+    );
+    insert_file(
+        &store,
+        shared_left,
+        std::slice::from_ref(&shared_a),
+        "shared-a",
+    );
+
+    let result = store
+        .find_name("share", &scope, 1, 1)
+        .expect("limited find_name");
+    assert_eq!(result.tier, MatchTier::ExactShort);
+    assert_eq!(result.total_matches, 3);
+    assert_eq!(result.top_pieces, vec![as_piece(&shared_a)]);
+    assert_eq!(result.overflow, vec![shared_b_one.info.clone()]);
+
+    let no_code = store
+        .find_name("share", &scope, 0, 2)
+        .expect("overflow only");
+    assert_eq!(no_code.total_matches, 3);
+    assert!(no_code.top_pieces.is_empty());
+    assert_eq!(
+        no_code.overflow,
+        vec![shared_a.info.clone(), shared_b_one.info.clone()]
+    );
+
+    let no_overflow = store.find_name("share", &scope, 2, 0).expect("code only");
+    assert_eq!(no_overflow.total_matches, 3);
+    assert_eq!(
+        no_overflow.top_pieces,
+        vec![as_piece(&shared_a), as_piece(&shared_b_one)]
+    );
+    assert!(no_overflow.overflow.is_empty());
+
+    let no_lists = store.find_name("share", &scope, 0, 0).expect("count only");
+    assert_eq!(no_lists.tier, MatchTier::ExactShort);
+    assert_eq!(no_lists.total_matches, 3);
+    assert!(no_lists.top_pieces.is_empty());
+    assert!(no_lists.overflow.is_empty());
+}
+
+#[test]
+fn find_name_applies_path_prefix_scope_inside_each_tier() {
+    let dir = TestDir::new("find-name-scope");
+    let store = open_store(&dir);
+    seed_core_fixture(&store);
+
+    let scoped = Scope {
+        path_prefix: Some("src/operators".to_string()),
+        ..Scope::default()
+    };
+    let excluded = store
+        .find_name("PolicyEngine::evaluate", &scoped, 5, 5)
+        .expect("scoped exact full");
+    assert_eq!(excluded.total_matches, 0);
+    assert!(excluded.top_pieces.is_empty());
+
+    let partial_scope = Scope {
+        path_prefix: Some("src/pol".to_string()),
+        ..Scope::default()
+    };
+    let included = store
+        .find_name("evalu", &partial_scope, 5, 5)
+        .expect("scoped partial");
+    assert_eq!(included.tier, MatchTier::PartialName);
+    assert_eq!(included.total_matches, 1);
+    assert_eq!(included.top_pieces[0].info.rel_path, "src/policy.rs");
+}
+
+#[test]
+fn find_name_normalizes_query_to_nfc_for_exact_matching() {
+    let dir = TestDir::new("find-name-nfc");
+    let store = open_store(&dir);
+    seed_core_fixture(&store);
+
+    let decomposed = "cafe\u{0301}::run";
+    let result = store
+        .find_name(decomposed, &Scope::default(), 5, 5)
+        .expect("NFC exact full");
+    assert_eq!(result.tier, MatchTier::ExactFull);
+    assert_eq!(result.total_matches, 1);
+    assert_eq!(
+        result.top_pieces[0].info.symbol_name.as_deref(),
+        Some("caf\u{00e9}::run")
+    );
+    assert_eq!(result.top_pieces[0].code, "fn run() {}\n");
+}

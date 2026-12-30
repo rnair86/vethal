@@ -8,9 +8,7 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use sha2::{Digest, Sha256};
-use vethal_core::domain::{
-    FileRecord, MatchTier, NameSearchResult, Piece, PieceInfo, PieceInput, Scope,
-};
+use vethal_core::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, PieceInput, Scope};
 use vethal_core::store::{IndexStore, StoreError};
 
 use crate::error::map_sqlite;
@@ -56,7 +54,7 @@ impl SqliteIndexStore {
             .map_err(|_| StoreError::Backend("writer connection lock poisoned".to_string()))
     }
 
-    fn open_reader(&self) -> Result<Connection, StoreError> {
+    pub(crate) fn open_reader(&self) -> Result<Connection, StoreError> {
         let connection = Connection::open_with_flags(
             &self.db_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -499,31 +497,22 @@ impl IndexStore for SqliteIndexStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(map_sqlite)
     }
 
-    // Issue 4 explicitly keeps search execution out of scope and asks for
-    // minimal empty results until query wiring lands in Milestone 1.4.
     fn find_name(
         &self,
-        _name: &str,
-        _scope: &Scope,
-        _code_limit: usize,
-        _list_limit: usize,
+        name: &str,
+        scope: &Scope,
+        code_limit: usize,
+        list_limit: usize,
     ) -> Result<NameSearchResult, StoreError> {
-        Ok(NameSearchResult {
-            tier: MatchTier::ExactFull,
-            total_matches: 0,
-            top_pieces: Vec::new(),
-            overflow: Vec::new(),
-            other_names: Vec::new(),
-            other_names_more: 0,
-        })
+        crate::search::find_name(self, name, scope, code_limit, list_limit)
     }
 
     fn search_words(
         &self,
-        _terms: &[String],
-        _scope: &Scope,
-        _limit: usize,
+        terms: &[String],
+        scope: &Scope,
+        limit: usize,
     ) -> Result<Vec<Piece>, StoreError> {
-        Ok(Vec::new())
+        crate::search::search_words(self, terms, scope, limit)
     }
 }

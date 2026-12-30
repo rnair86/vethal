@@ -3,4 +3,5 @@
 pub mod domain;
 pub mod error;
 pub mod paths;
+pub mod query;
 pub mod store;
