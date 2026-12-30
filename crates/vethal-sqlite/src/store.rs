@@ -1,8 +1,8 @@
 //! SQLite-backed implementation of [`IndexStore`].
 
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -62,9 +62,7 @@ impl SqliteIndexStore {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(map_sqlite)?;
-        connection
-            .busy_timeout(Duration::from_millis(5_000))
-            .map_err(map_sqlite)?;
+        schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         Ok(connection)
     }
 }
@@ -206,17 +204,21 @@ fn match_changed_pieces(
     stored: &[StoredPiece],
     new_fingerprints: &[[u8; 32]],
 ) -> Vec<Option<usize>> {
-    // Pair each new piece with the first unused stored piece that has the same
-    // fingerprint, keeping start_line order. Unmatched pieces get None.
-    let mut used = vec![false; stored.len()];
+    // Bucket stored pieces by fingerprint in start_line order, then consume
+    // one matching old index per new piece.
+    let mut available: HashMap<Vec<u8>, VecDeque<usize>> = HashMap::new();
+    for (index, piece) in stored.iter().enumerate() {
+        available
+            .entry(piece.fingerprint.clone())
+            .or_default()
+            .push_back(index);
+    }
     new_fingerprints
         .iter()
         .map(|fingerprint| {
-            let index = stored.iter().enumerate().position(|(index, piece)| {
-                !used[index] && piece.fingerprint.as_slice() == fingerprint.as_slice()
-            })?;
-            used[index] = true;
-            Some(index)
+            available
+                .get_mut(fingerprint.as_slice())
+                .and_then(|bucket| bucket.pop_front())
         })
         .collect()
 }
@@ -472,7 +474,11 @@ impl IndexStore for SqliteIndexStore {
                  FROM chunks c
                  JOIN files f ON f.file_id = c.file_id
                  WHERE f.rel_path = ?1
-                 ORDER BY c.start_line, c.chunk_id",
+                 ORDER BY c.start_line, c.end_line,
+                          COALESCE(c.symbol_name, ''), COALESCE(c.symbol_tail, ''),
+                          COALESCE(c.trait_name, ''), c.chunk_kind,
+                          COALESCE(c.def_line, 0), COALESCE(c.part, 0),
+                          COALESCE(c.part_count, 0), c.token_count",
             )
             .map_err(map_sqlite)?;
         let rows = stmt

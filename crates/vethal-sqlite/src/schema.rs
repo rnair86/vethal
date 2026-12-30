@@ -1,6 +1,6 @@
 //! SQLite schema constants, pragma setup, and idempotent DDL creation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
@@ -139,6 +139,21 @@ fn insert_meta(tx: &Transaction<'_>, project_root: &str) -> Result<(), StoreErro
     Ok(())
 }
 
+const REQUIRED_TABLES: [&str; 6] = [
+    "index_meta",
+    "files",
+    "chunks",
+    "chunk_bodies",
+    "chunks_fts",
+    "names_fts",
+];
+
+fn table_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
 /// Creates and initializes a fresh index, or validates an existing index
 /// without modifying its metadata or schema. The check and inserts share one
 /// `BEGIN IMMEDIATE` transaction so concurrent openers cannot race or leave
@@ -151,25 +166,35 @@ pub(crate) fn initialize_or_validate(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(map_sqlite)?;
 
-    let has_meta_table: bool = tx
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'index_meta'
-             )",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(map_sqlite)?;
+    let tables = table_names(&tx).map_err(map_sqlite)?;
+    let has_meta_table = tables.contains("index_meta");
+    let has_other_index_tables = ["files", "chunks", "chunk_bodies", "chunks_fts", "names_fts"]
+        .iter()
+        .any(|table| tables.contains(*table));
 
     if has_meta_table {
         let meta = read_meta(&tx).map_err(map_sqlite)?;
         if !meta.is_empty() {
             validate_meta(&meta)?;
-            tx.execute_batch(SCHEMA_SQL).map_err(map_sqlite)?;
+            for required in REQUIRED_TABLES {
+                if !tables.contains(required) {
+                    return Err(StoreError::Corrupted(format!(
+                        "index is missing required table {required}"
+                    )));
+                }
+            }
             tx.commit().map_err(map_sqlite)?;
             return Ok(());
         }
+        if has_other_index_tables {
+            return Err(StoreError::Corrupted(
+                "index_meta is empty but other index tables exist".to_string(),
+            ));
+        }
+    } else if has_other_index_tables {
+        return Err(StoreError::Corrupted(
+            "index_meta table is missing while other index tables exist".to_string(),
+        ));
     }
 
     tx.execute_batch(SCHEMA_SQL).map_err(map_sqlite)?;
