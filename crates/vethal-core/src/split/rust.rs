@@ -1,6 +1,6 @@
 //! Rust structural splitter backed by `tree-sitter-rust`.
 
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Point, Range, Tree};
 
 use crate::domain::{PieceInfo, PieceInput};
 
@@ -22,6 +22,7 @@ const BANNER_MARKERS: [&str; 8] = [
 ];
 
 const LONG_CONST_LINES: u32 = 10;
+const MAX_MACRO_DEPTH: usize = 8;
 
 struct PieceDraft {
     start_line: u32,
@@ -270,7 +271,7 @@ impl<'a> RustSplitter<'a> {
         self.pieces.push(piece);
     }
 
-    fn visit_scope(&mut self, root: Node<'_>) {
+    fn visit_scope(&mut self, root: Node<'_>, macro_depth: usize) {
         let mut stack = vec![root];
         while let Some(scope) = stack.pop() {
             let mut cursor = scope.walk();
@@ -282,7 +283,7 @@ impl<'a> RustSplitter<'a> {
                             stack.push(body);
                         }
                     }
-                    "macro_invocation" => self.emit_macro_call_block(child),
+                    "macro_invocation" => self.process_macro_invocation(child, macro_depth),
                     "use_declaration" => {
                         let (start, end) = node_lines(child);
                         mark_lines(&mut self.import_lines, start, end);
@@ -294,6 +295,82 @@ impl<'a> RustSplitter<'a> {
                 }
             }
         }
+    }
+
+    fn process_macro_invocation(&mut self, node: Node<'_>, macro_depth: usize) {
+        if macro_depth >= MAX_MACRO_DEPTH {
+            self.emit_macro_call_block(node);
+            return;
+        }
+        let Some(token_tree) = Self::macro_token_tree(node) else {
+            self.emit_macro_call_block(node);
+            return;
+        };
+        let token_text = self.node_text(token_tree);
+        if !token_text.starts_with('{') || !token_text.ends_with('}') {
+            self.emit_macro_call_block(node);
+            return;
+        }
+        let (body_start, body_end) = (token_tree.start_byte() + 1, token_tree.end_byte() - 1);
+        if body_end <= body_start || self.source[body_start..body_end].trim().is_empty() {
+            self.emit_macro_call_block(node);
+            return;
+        }
+        let Some(body_tree) = self.parse_included_macro_body(token_tree) else {
+            self.emit_macro_call_block(node);
+            return;
+        };
+        let body_root = body_tree.root_node();
+        let pieces_before = self.pieces.len();
+        self.collect_line_masks(body_root);
+        if body_root.kind() == "ERROR" {
+            self.recover_from_error(body_root);
+        } else {
+            self.visit_scope(body_root, macro_depth + 1);
+        }
+        let recovered_named = self.pieces[pieces_before..]
+            .iter()
+            .any(|piece| piece.symbol_name.is_some());
+        if recovered_named {
+            let (macro_start, macro_end) = node_lines(node);
+            let (tree_start, tree_end) = node_lines(token_tree);
+            mark_lines(&mut self.delimiter_lines, macro_start, tree_start);
+            mark_lines(&mut self.delimiter_lines, tree_end, macro_end);
+        } else {
+            self.pieces.truncate(pieces_before);
+            self.emit_macro_call_block(node);
+        }
+    }
+
+    fn macro_token_tree<'t>(node: Node<'t>) -> Option<Node<'t>> {
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .find(|child| child.kind() == "token_tree")
+    }
+
+    /// Parses only the brace-delimited macro token body while retaining the
+    /// outer file's absolute byte offsets and 1-based line coordinates.
+    fn parse_included_macro_body(&self, token_tree: Node<'_>) -> Option<Tree> {
+        let start = token_tree.start_position();
+        let end = token_tree.end_position();
+        let range = Range {
+            start_byte: token_tree.start_byte() + 1,
+            end_byte: token_tree.end_byte() - 1,
+            start_point: Point {
+                row: start.row,
+                column: start.column + 1,
+            },
+            end_point: Point {
+                row: end.row,
+                column: end.column.saturating_sub(1),
+            },
+        };
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("tree-sitter-rust grammar loads");
+        parser.set_included_ranges(&[range]).ok()?;
+        parser.parse(self.source, None)
     }
 
     fn dispatch_named(&mut self, node: Node<'_>, attach_trivia: bool) -> bool {
@@ -866,7 +943,7 @@ pub(crate) fn split_rust(
     if root.kind() == "ERROR" {
         splitter.recover_from_error(root);
     } else {
-        splitter.visit_scope(root);
+        splitter.visit_scope(root, 0);
     }
     let extra = splitter.leftover_pieces();
     splitter.pieces.extend(extra);

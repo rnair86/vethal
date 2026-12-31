@@ -12,7 +12,10 @@ use crate::error::map_sqlite;
 pub const SCHEMA_VERSION: &str = "1";
 
 /// Current splitting/normalization/search-word rules version stored in `index_meta`.
-pub const SPLITTER_VERSION: &str = "1";
+///
+/// Bumped to `"2"` when Rust macro invocation body re-parsing changed the
+/// splitting rules and pieces produced for macro-wrapped definitions (#29).
+pub const SPLITTER_VERSION: &str = "2";
 
 /// Minimum SQLite runtime version (3.54.0) required for correct FTS5 BM25
 /// totals after deletes from `contentless_delete` tables.
