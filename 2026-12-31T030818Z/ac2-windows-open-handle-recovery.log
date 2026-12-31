@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+     Running tests\recovery_windows.rs (target\debug\build\vethal-sqlite/c45d1eb5356d16b3\out\recovery_windows-c45d1eb5356d16b3.exe)
+
+running 1 test
+test corrupt_index_held_open_by_process_recovers_without_sharing_violation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.17s
+

@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/7f5caa1229a63fda\out\vethal_sqlite-7f5caa1229a63fda.exe)
+
+running 22 tests
+test recovery::tests::discovery_propagates_directory_read_errors ... ok
+created dangling file symlink for recovery test
+test recovery::tests::reserve_new_index_file_rejects_existing_entries_and_sidecars ... ok
+test recovery::tests::naming_and_discovery_pick_the_highest_sequence_and_ignore_other_files ... ok
+test recovery::tests::raw_open_classifies_corrupt_database_as_corrupted ... ok
+test recovery::tests::recovery_rejects_dangling_next_index_symlink_without_creating_target ... ok
+test recovery::tests::failed_recovery_creation_keeps_the_corrupt_index_unchanged_and_reports_error ... ok
+test recovery::tests::failed_creation_preserves_existing_index_and_sidecars ... ok
+test recovery::tests::sync_lock_times_out_as_busy_and_retries_after_release ... ok
+test recovery::tests::recovery_waits_for_the_sync_lock_before_creating_a_sequence ... ok
+test recovery::tests::validation_runs_quick_check_on_data_pages_while_metadata_stays_intact ... ok
+test recovery::tests::open_in_dir_opens_valid_index_with_uncheckpointed_wal_from_another_store ... ok
+test recovery::tests::corrupt_newest_sequence_creates_the_next_sequence_and_leaves_old_files ... ok
+test recovery::tests::valid_index_opens_directly_without_creating_another_file ... ok
+test recovery::tests::disk_full_during_new_index_initialization_preserves_old_index_and_retry_recovers ... ok
+test recovery::tests::corrupt_index_recovers_into_new_sequence_and_keeps_original_file ... ok
+test recovery::tests::fresh_project_dir_creates_base_index_without_reporting_recovery ... ok
+test recovery::tests::reservation_protects_new_file_from_replacement_before_open ... ok
+test recovery::tests::mismatched_schema_version_recovers_to_next_sequence ... ok
+test recovery::tests::malformed_index_meta_columns_are_corruption_and_trigger_recovery ... ok
+test recovery::tests::validation_classifies_valid_corrupt_missing_and_mismatched_indexes ... ok
+test recovery::tests::mismatched_splitter_version_recovers_once_and_preserves_old_index ... ok
+test recovery::tests::repeated_operational_open_errors_do_not_create_new_sequences ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 3.16s
+

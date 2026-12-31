@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/7f5caa1229a63fda\out\vethal_sqlite-7f5caa1229a63fda.exe)
+
+running 1 test
+test recovery::tests::mismatched_splitter_version_recovers_once_and_preserves_old_index ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.08s
+

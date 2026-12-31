@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/7f5caa1229a63fda\out\vethal_sqlite-7f5caa1229a63fda.exe)
+
+running 1 test
+test store::tests::replace_file_disk_full_rolls_back_and_reports_storage_full ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.05s
+

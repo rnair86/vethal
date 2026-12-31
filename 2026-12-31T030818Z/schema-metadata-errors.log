@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/7f5caa1229a63fda\out\vethal_sqlite-7f5caa1229a63fda.exe)
+
+running 2 tests
+test schema::tests::metadata_type_conversion_errors_are_classified_as_corruption ... ok
+test schema::tests::metadata_operational_errors_are_not_classified_as_corruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+

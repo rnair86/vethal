@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests\recovery_windows.rs (target\debug\build\vethal-sqlite/c45d1eb5356d16b3\out\recovery_windows-c45d1eb5356d16b3.exe)
+
+running 4 tests
+test competing_recovery_processes_create_only_one_new_sequenced_file ... ok
+test corrupt_index_held_open_by_process_recovers_without_sharing_violation ... ok
+test recovery_helper_entry ... ok
+test recovery_waits_for_os_sync_lock_held_by_another_process ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
