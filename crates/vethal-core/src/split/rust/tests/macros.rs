@@ -327,3 +327,67 @@ fn split_file_preserves_code_sharing_macro_delimiter_lines() {
     );
     assert_eq!(output.pieces[1].code, "    const FLAG: bool = true; }");
 }
+
+#[test]
+fn split_file_preserves_code_after_macro_delimiter_block_comments() {
+    let open = "m! { /* note */ const FLAG: bool = true;\n    pub fn f() {}\n}\n";
+    let output = split_file("src/open_macro_block_comment.rs", open);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (None, "block", 1, 1, None),
+            (Some("f"), "function", 2, 2, Some(2)),
+        ]
+    );
+    assert_eq!(
+        output.pieces[0].code,
+        "m! { /* note */ const FLAG: bool = true;"
+    );
+
+    let close = "m! {\n    pub fn f() {}\n} /* note */ const FLAG: bool = true;\n";
+    let output = split_file("src/close_macro_block_comment.rs", close);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (Some("f"), "function", 2, 2, Some(2)),
+            (None, "block", 3, 3, None),
+        ]
+    );
+    assert_eq!(
+        output.pieces[1].code,
+        "} /* note */ const FLAG: bool = true;"
+    );
+
+    let comments_only = "m! {\n    pub fn f() {}\n} /* note */\n";
+    let output = split_file("src/macro_comment_tail.rs", comments_only);
+    assert_eq!(output.pieces.len(), 1);
+    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+    assert_eq!(output.pieces[0].info.start_line, 2);
+    assert_eq!(output.pieces[0].info.end_line, 2);
+}
