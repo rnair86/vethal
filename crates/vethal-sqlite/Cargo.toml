@@ -8,3 +8,6 @@ license.workspace = true
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 vethal-core = { path = "../vethal-core" }
+
+[dev-dependencies]
+vethal-core = { path = "../vethal-core", features = ["contract-tests"] }
