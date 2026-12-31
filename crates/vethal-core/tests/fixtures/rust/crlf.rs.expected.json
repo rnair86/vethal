@@ -1,0 +1,85 @@
+{
+  "file": "crlf.rs",
+  "language": "rust",
+  "case": "CRLF line endings",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 302,
+  "lines": 16,
+  "sha256": "8ea3c6525cc43b9e6af2ee7448c1c0ab952f7fe377b88bbaf076edcac18338ac",
+  "line_endings": "CRLF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "Point",
+      "kind": "struct",
+      "start_line": 1,
+      "end_line": 4,
+      "def_line": 1,
+      "open": [],
+      "check": {
+        "node": "struct_item",
+        "lines": [
+          1,
+          4
+        ]
+      },
+      "token_count": 15,
+      "raw_code": "pub struct Point {\n    pub x: i32,\n    pub y: i32,\n}"
+    },
+    {
+      "symbol": "Point",
+      "kind": "impl",
+      "start_line": 6,
+      "end_line": 10,
+      "def_line": 6,
+      "open": [],
+      "check": {
+        "node": "impl_item",
+        "lines": [
+          6,
+          10
+        ]
+      },
+      "elided": true,
+      "token_count": 18,
+      "raw_code": "impl Point {\n    pub fn new(x: i32, y: i32) -> Self { ... }\n}"
+    },
+    {
+      "symbol": "Point::new",
+      "kind": "method",
+      "start_line": 7,
+      "end_line": 9,
+      "def_line": 7,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          7,
+          9
+        ]
+      },
+      "token_count": 20,
+      "raw_code": "    pub fn new(x: i32, y: i32) -> Self {\n        Point { x, y }\n    }"
+    },
+    {
+      "symbol": "distance",
+      "kind": "function",
+      "start_line": 12,
+      "end_line": 16,
+      "def_line": 12,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          12,
+          16
+        ]
+      },
+      "token_count": 42,
+      "raw_code": "pub fn distance(a: &Point, b: &Point) -> f64 {\n    let dx = (a.x - b.x) as f64;\n    let dy = (a.y - b.y) as f64;\n    (dx * dx + dy * dy).sqrt()\n}"
+    }
+  ]
+}

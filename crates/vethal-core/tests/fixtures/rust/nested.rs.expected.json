@@ -1,0 +1,52 @@
+{
+  "file": "nested.rs",
+  "language": "rust",
+  "case": "nested functions",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 327,
+  "lines": 18,
+  "sha256": "f6a7c63dd3ac2e3b6c851cfa578a7b819f069471835c0fe0be82655867965579",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "outer",
+      "kind": "function",
+      "start_line": 1,
+      "end_line": 8,
+      "def_line": 1,
+      "note": "nested fn square stays inside (Q4)",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          1,
+          8
+        ]
+      },
+      "token_count": 48,
+      "raw_code": "pub fn outer(values: &[i32]) -> i32 {\n    fn square(x: i32) -> i32 {\n        x * x\n    }\n\n    let total: i32 = values.iter().map(|v| square(*v)).sum();\n    total + 1\n}"
+    },
+    {
+      "symbol": "sibling",
+      "kind": "function",
+      "start_line": 10,
+      "end_line": 18,
+      "def_line": 10,
+      "note": "level_one and level_two stay inside (Q4)",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          10,
+          18
+        ]
+      },
+      "token_count": 45,
+      "raw_code": "pub fn sibling() -> i32 {\n    fn level_one() -> i32 {\n        fn level_two() -> i32 {\n            2\n        }\n        level_two() + 1\n    }\n    level_one()\n}"
+    }
+  ]
+}

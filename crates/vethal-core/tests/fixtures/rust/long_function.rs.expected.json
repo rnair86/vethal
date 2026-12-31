@@ -1,0 +1,171 @@
+{
+  "file": "long_function.rs",
+  "language": "rust",
+  "case": "function over 200 lines; function over 7,000 bytes",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 11805,
+  "lines": 279,
+  "sha256": "74c02947f0cc9cc3e4909ab8824b603a5e25b18e1a07117aee7730ce7da4f534",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "short",
+      "kind": "function",
+      "start_line": 1,
+      "end_line": 3,
+      "def_line": 1,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          1,
+          3
+        ]
+      },
+      "token_count": 9,
+      "raw_code": "pub fn short() -> u64 {\n    1\n}"
+    },
+    {
+      "symbol": "long_function",
+      "kind": "function",
+      "start_line": 5,
+      "end_line": 84,
+      "def_line": 5,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          5,
+          234
+        ]
+      },
+      "part": 1,
+      "part_count": 4,
+      "split_from": [
+        5,
+        234
+      ],
+      "token_count": 352,
+      "raw_code": "pub fn long_function(input: u64) -> u64 {\n    let mut acc: u64 = input;\n    acc ^= 1;\n    acc ^= 2;\n    acc ^= 3;\n    acc ^= 4;\n    acc ^= 5;\n    acc ^= 6;\n    acc ^= 7;\n    acc ^= 8;\n    acc ^= 9;\n    acc ^= 10;\n    acc ^= 11;\n    acc ^= 12;\n    acc ^= 13;\n    acc ^= 14;\n    acc ^= 15;\n    acc ^= 16;\n    acc ^= 17;\n    acc ^= 18;\n    acc ^= 19;\n    acc ^= 20;\n    acc ^= 21;\n    acc ^= 22;\n    acc ^= 23;\n    acc ^= 24;\n    acc ^= 25;\n    acc ^= 26;\n    acc ^= 27;\n    acc ^= 28;\n    acc ^= 29;\n    acc ^= 30;\n    acc ^= 31;\n    acc ^= 32;\n    acc ^= 33;\n    acc ^= 34;\n    acc ^= 35;\n    acc ^= 36;\n    acc ^= 37;\n    acc ^= 38;\n    acc ^= 39;\n    acc ^= 40;\n    acc ^= 41;\n    acc ^= 42;\n    acc ^= 43;\n    acc ^= 44;\n    acc ^= 45;\n    acc ^= 46;\n    acc ^= 47;\n    acc ^= 48;\n    acc ^= 49;\n    acc ^= 50;\n    acc ^= 51;\n    acc ^= 52;\n    acc ^= 53;\n    acc ^= 54;\n    acc ^= 55;\n    acc ^= 56;\n    acc ^= 57;\n    acc ^= 58;\n    acc ^= 59;\n    acc ^= 60;\n    acc ^= 61;\n    acc ^= 62;\n    acc ^= 63;\n    acc ^= 64;\n    acc ^= 65;\n    acc ^= 66;\n    acc ^= 67;\n    acc ^= 68;\n    acc ^= 69;\n    acc ^= 70;\n    acc ^= 71;\n    acc ^= 72;\n    acc ^= 73;\n    acc ^= 74;\n    acc ^= 75;\n    acc ^= 76;\n    acc ^= 77;\n    acc ^= 78;"
+    },
+    {
+      "symbol": "long_function",
+      "kind": "function",
+      "start_line": 70,
+      "end_line": 149,
+      "def_line": 5,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          5,
+          234
+        ]
+      },
+      "part": 2,
+      "part_count": 4,
+      "split_from": [
+        5,
+        234
+      ],
+      "token_count": 356,
+      "raw_code": "    acc ^= 64;\n    acc ^= 65;\n    acc ^= 66;\n    acc ^= 67;\n    acc ^= 68;\n    acc ^= 69;\n    acc ^= 70;\n    acc ^= 71;\n    acc ^= 72;\n    acc ^= 73;\n    acc ^= 74;\n    acc ^= 75;\n    acc ^= 76;\n    acc ^= 77;\n    acc ^= 78;\n    acc ^= 79;\n    acc ^= 80;\n    acc ^= 81;\n    acc ^= 82;\n    acc ^= 83;\n    acc ^= 84;\n    acc ^= 85;\n    acc ^= 86;\n    acc ^= 87;\n    acc ^= 88;\n    acc ^= 89;\n    acc ^= 90;\n    acc ^= 91;\n    acc ^= 92;\n    acc ^= 93;\n    acc ^= 94;\n    acc ^= 95;\n    acc ^= 96;\n    acc ^= 97;\n    acc ^= 98;\n    acc ^= 99;\n    acc ^= 100;\n    acc ^= 101;\n    acc ^= 102;\n    acc ^= 103;\n    acc ^= 104;\n    acc ^= 105;\n    acc ^= 106;\n    acc ^= 107;\n    acc ^= 108;\n    acc ^= 109;\n    acc ^= 110;\n    acc ^= 111;\n    acc ^= 112;\n    acc ^= 113;\n    acc ^= 114;\n    acc ^= 115;\n    acc ^= 116;\n    acc ^= 117;\n    acc ^= 118;\n    acc ^= 119;\n    acc ^= 120;\n    acc ^= 121;\n    acc ^= 122;\n    acc ^= 123;\n    acc ^= 124;\n    acc ^= 125;\n    acc ^= 126;\n    acc ^= 127;\n    acc ^= 128;\n    acc ^= 129;\n    acc ^= 130;\n    acc ^= 131;\n    acc ^= 132;\n    acc ^= 133;\n    acc ^= 134;\n    acc ^= 135;\n    acc ^= 136;\n    acc ^= 137;\n    acc ^= 138;\n    acc ^= 139;\n    acc ^= 140;\n    acc ^= 141;\n    acc ^= 142;\n    acc ^= 143;"
+    },
+    {
+      "symbol": "long_function",
+      "kind": "function",
+      "start_line": 135,
+      "end_line": 214,
+      "def_line": 5,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          5,
+          234
+        ]
+      },
+      "part": 3,
+      "part_count": 4,
+      "split_from": [
+        5,
+        234
+      ],
+      "token_count": 366,
+      "raw_code": "    acc ^= 129;\n    acc ^= 130;\n    acc ^= 131;\n    acc ^= 132;\n    acc ^= 133;\n    acc ^= 134;\n    acc ^= 135;\n    acc ^= 136;\n    acc ^= 137;\n    acc ^= 138;\n    acc ^= 139;\n    acc ^= 140;\n    acc ^= 141;\n    acc ^= 142;\n    acc ^= 143;\n    acc ^= 144;\n    acc ^= 145;\n    acc ^= 146;\n    acc ^= 147;\n    acc ^= 148;\n    acc ^= 149;\n    acc ^= 150;\n    acc ^= 151;\n    acc ^= 152;\n    acc ^= 153;\n    acc ^= 154;\n    acc ^= 155;\n    acc ^= 156;\n    acc ^= 157;\n    acc ^= 158;\n    acc ^= 159;\n    acc ^= 160;\n    acc ^= 161;\n    acc ^= 162;\n    acc ^= 163;\n    acc ^= 164;\n    acc ^= 165;\n    acc ^= 166;\n    acc ^= 167;\n    acc ^= 168;\n    acc ^= 169;\n    acc ^= 170;\n    acc ^= 171;\n    acc ^= 172;\n    acc ^= 173;\n    acc ^= 174;\n    acc ^= 175;\n    acc ^= 176;\n    acc ^= 177;\n    acc ^= 178;\n    acc ^= 179;\n    acc ^= 180;\n    acc ^= 181;\n    acc ^= 182;\n    acc ^= 183;\n    acc ^= 184;\n    acc ^= 185;\n    acc ^= 186;\n    acc ^= 187;\n    acc ^= 188;\n    acc ^= 189;\n    acc ^= 190;\n    acc ^= 191;\n    acc ^= 192;\n    acc ^= 193;\n    acc ^= 194;\n    acc ^= 195;\n    acc ^= 196;\n    acc ^= 197;\n    acc ^= 198;\n    acc ^= 199;\n    acc ^= 200;\n    acc ^= 201;\n    acc ^= 202;\n    acc ^= 203;\n    acc ^= 204;\n    acc ^= 205;\n    acc ^= 206;\n    acc ^= 207;\n    acc ^= 208;"
+    },
+    {
+      "symbol": "long_function",
+      "kind": "function",
+      "start_line": 200,
+      "end_line": 234,
+      "def_line": 5,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          5,
+          234
+        ]
+      },
+      "part": 4,
+      "part_count": 4,
+      "split_from": [
+        5,
+        234
+      ],
+      "token_count": 154,
+      "raw_code": "    acc ^= 194;\n    acc ^= 195;\n    acc ^= 196;\n    acc ^= 197;\n    acc ^= 198;\n    acc ^= 199;\n    acc ^= 200;\n    acc ^= 201;\n    acc ^= 202;\n    acc ^= 203;\n    acc ^= 204;\n    acc ^= 205;\n    acc ^= 206;\n    acc ^= 207;\n    acc ^= 208;\n    acc ^= 209;\n    acc ^= 210;\n    acc ^= 211;\n    acc ^= 212;\n    acc ^= 213;\n    acc ^= 214;\n    acc ^= 215;\n    acc ^= 216;\n    acc ^= 217;\n    acc ^= 218;\n    acc ^= 219;\n    acc ^= 220;\n    acc ^= 221;\n    acc ^= 222;\n    acc ^= 223;\n    acc ^= 224;\n    acc ^= 225;\n    acc ^= 226;\n    acc\n}"
+    },
+    {
+      "symbol": "wide_function",
+      "kind": "function",
+      "start_line": 236,
+      "end_line": 271,
+      "def_line": 236,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          236,
+          279
+        ]
+      },
+      "part": 1,
+      "part_count": 2,
+      "split_from": [
+        236,
+        279
+      ],
+      "token_count": 1987,
+      "raw_code": "pub fn wide_function() -> usize {\n    let mut n = 0;\n    n += \"w01 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w02 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w03 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w04 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w05 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w06 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w07 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w08 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w09 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w10 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w11 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w12 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w13 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w14 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w15 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w16 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w17 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w18 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w19 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w20 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w21 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w22 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w23 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w24 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w25 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w26 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w27 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w28 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w29 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w30 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w31 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w32 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w33 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w34 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();"
+    },
+    {
+      "symbol": "wide_function",
+      "kind": "function",
+      "start_line": 268,
+      "end_line": 279,
+      "def_line": 236,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          236,
+          279
+        ]
+      },
+      "part": 2,
+      "part_count": 2,
+      "split_from": [
+        236,
+        279
+      ],
+      "token_count": 582,
+      "raw_code": "    n += \"w31 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w32 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w33 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w34 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w35 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w36 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w37 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w38 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w39 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n += \"w40 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\".len();\n    n\n}"
+    }
+  ]
+}

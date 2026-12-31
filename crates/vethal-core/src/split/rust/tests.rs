@@ -1341,3 +1341,5 @@ fn split_file_follows_fixture_q15_whole_line_raw_code_for_same_line_definitions(
     assert_eq!(output.pieces[0].code, source.trim_end());
     assert_eq!(output.pieces[1].code, source.trim_end());
 }
+
+mod macros;

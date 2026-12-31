@@ -1,0 +1,149 @@
+{
+  "file": "macro_wrapped.rs",
+  "language": "rust",
+  "case": "item-level macros with { } bodies, nested two deep, with a module and a body that is not Rust",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 772,
+  "lines": 42,
+  "sha256": "70a3c58959a7b304bcbee6102a2495adfcc8b89ca9e2037a38a5e22cf3a6a09b",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "cfg_net",
+      "kind": "macro",
+      "start_line": 1,
+      "end_line": 5,
+      "def_line": 1,
+      "open": [],
+      "check": {
+        "node": "macro_definition",
+        "lines": [
+          1,
+          5
+        ]
+      },
+      "token_count": 29,
+      "raw_code": "macro_rules! cfg_net {\n    ($($item:item)*) => {\n        $( #[cfg(feature = \"net\")] $item )*\n    };\n}"
+    },
+    {
+      "symbol": "cfg_unix",
+      "kind": "macro",
+      "start_line": 7,
+      "end_line": 11,
+      "def_line": 7,
+      "open": [],
+      "check": {
+        "node": "macro_definition",
+        "lines": [
+          7,
+          11
+        ]
+      },
+      "token_count": 26,
+      "raw_code": "macro_rules! cfg_unix {\n    ($($item:item)*) => {\n        $( #[cfg(unix)] $item )*\n    };\n}"
+    },
+    {
+      "symbol": "TcpStream",
+      "kind": "struct",
+      "start_line": 14,
+      "end_line": 16,
+      "def_line": 14,
+      "note": "inside cfg_net! { }",
+      "open": [],
+      "check": {
+        "node": "struct_item",
+        "lines": [
+          14,
+          16
+        ]
+      },
+      "token_count": 14,
+      "raw_code": "    pub struct TcpStream {\n        fd: i32,\n    }"
+    },
+    {
+      "symbol": "TcpStream",
+      "kind": "impl",
+      "start_line": 18,
+      "end_line": 23,
+      "def_line": 18,
+      "open": [],
+      "check": {
+        "node": "impl_item",
+        "lines": [
+          18,
+          23
+        ]
+      },
+      "elided": true,
+      "token_count": 24,
+      "raw_code": "    impl TcpStream {\n        pub fn connect(addr: &str) -> TcpStream { ... }\n    }"
+    },
+    {
+      "symbol": "TcpStream::connect",
+      "kind": "method",
+      "start_line": 19,
+      "end_line": 22,
+      "def_line": 19,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          19,
+          22
+        ]
+      },
+      "token_count": 34,
+      "raw_code": "        pub fn connect(addr: &str) -> TcpStream {\n            let _ = addr;\n            TcpStream { fd: 3 }\n        }"
+    },
+    {
+      "symbol": "raw_fd",
+      "kind": "function",
+      "start_line": 26,
+      "end_line": 29,
+      "def_line": 27,
+      "note": "inside cfg_unix! { } inside cfg_net! { }",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          27,
+          29
+        ]
+      },
+      "token_count": 34,
+      "raw_code": "        /// Returns the raw file descriptor.\n        pub fn raw_fd(s: &TcpStream) -> i32 {\n            s.fd\n        }"
+    },
+    {
+      "symbol": "bind",
+      "kind": "function",
+      "start_line": 32,
+      "end_line": 34,
+      "def_line": 32,
+      "note": "inside mod uds; no module in the symbol (Q2, Q5)",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          32,
+          34
+        ]
+      },
+      "token_count": 27,
+      "raw_code": "            pub fn bind(path: &str) -> bool {\n                !path.is_empty()\n            }"
+    },
+    {
+      "symbol": null,
+      "kind": "block",
+      "start_line": 38,
+      "end_line": 41,
+      "token_count": 28,
+      "raw_code": "    route_table! {\n        \"/connect\" => connect_handler,\n        \"/close\" => close_handler,\n    }",
+      "open": [],
+      "note": "route_table! gives no definitions, so the whole call is one block (Q19); its body is not Rust"
+    }
+  ]
+}

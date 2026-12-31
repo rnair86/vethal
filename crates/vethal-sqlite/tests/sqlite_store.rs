@@ -246,6 +246,30 @@ fn open_rejects_incompatible_schema_or_splitter_version_without_rewriting_meta()
 }
 
 #[test]
+fn open_rejects_previous_splitter_version_one_after_macro_rule_change() {
+    let dir = TestDir::new("vethal-sqlite", "previous-splitter-version");
+    let db_path = dir.path().join("index-v1.db");
+    {
+        let _store = open_store(&dir);
+    }
+    let conn = raw_conn(&db_path);
+    conn.execute(
+        "UPDATE index_meta SET value = '1' WHERE key = 'splitter_version'",
+        [],
+    )
+    .expect("set previous splitter version");
+    drop(conn);
+
+    let result = SqliteIndexStore::open(&db_path, "/project/vethal");
+    assert!(
+        matches!(result, Err(StoreError::VersionMismatch(_))),
+        "expected previous splitter version mismatch"
+    );
+    let meta = meta_map(&db_path);
+    assert_eq!(meta.get("splitter_version").map(String::as_str), Some("1"));
+}
+
+#[test]
 fn open_rejects_valid_metadata_when_a_required_table_is_missing() {
     let dir = TestDir::new("vethal-sqlite", "meta-missing-table");
     let db_path = dir.path().join("index-v1.db");

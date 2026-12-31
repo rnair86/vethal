@@ -1,0 +1,15 @@
+{
+  "file": "empty.rs",
+  "language": "rust",
+  "case": "empty file (0 bytes)",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 0,
+  "lines": 0,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "line_endings": "none",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": []
+}

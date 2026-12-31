@@ -1,0 +1,171 @@
+{
+  "file": "edges.rs",
+  "language": "rust",
+  "case": "module docs, short and long constants, plain comments, a type inside a function, a documented module",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 771,
+  "lines": 56,
+  "sha256": "9f76f981131f11d4270d937d1a118e38f50e2ff8f0e950b158a6d0e04dabc851",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": null,
+      "kind": "block",
+      "start_line": 1,
+      "end_line": 2,
+      "token_count": 26,
+      "raw_code": "//! Edge cases for module docs, constants and comments.\n//! Second line of the module docs.",
+      "open": [],
+      "note": "module-level docs (Q6)"
+    },
+    {
+      "symbol": "first",
+      "kind": "function",
+      "start_line": 4,
+      "end_line": 6,
+      "def_line": 4,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          4,
+          6
+        ]
+      },
+      "token_count": 9,
+      "raw_code": "pub fn first() -> u32 {\n    1\n}"
+    },
+    {
+      "symbol": null,
+      "kind": "block",
+      "start_line": 8,
+      "end_line": 10,
+      "token_count": 27,
+      "raw_code": "pub const SHORT: u32 = 7;\n// Retry budget for the short path.\npub static NAME: &str = \"edges\";",
+      "open": [],
+      "note": "two short items and the comment between them merge into one block (Q6, Q20)"
+    },
+    {
+      "symbol": "second",
+      "kind": "function",
+      "start_line": 12,
+      "end_line": 14,
+      "def_line": 12,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          12,
+          14
+        ]
+      },
+      "token_count": 10,
+      "raw_code": "pub fn second() -> u32 {\n    2\n}"
+    },
+    {
+      "symbol": "TABLE",
+      "kind": "block",
+      "start_line": 16,
+      "end_line": 27,
+      "token_count": 30,
+      "raw_code": "pub const TABLE: [u32; 10] = [\n    1,\n    2,\n    3,\n    4,\n    5,\n    6,\n    7,\n    8,\n    9,\n    10,\n];",
+      "open": [],
+      "note": "top-level constant over 10 lines gets its own block named after it (Q6)"
+    },
+    {
+      "symbol": "third",
+      "kind": "function",
+      "start_line": 29,
+      "end_line": 31,
+      "def_line": 29,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          29,
+          31
+        ]
+      },
+      "token_count": 9,
+      "raw_code": "pub fn third() -> u32 {\n    3\n}"
+    },
+    {
+      "symbol": null,
+      "kind": "block",
+      "start_line": 33,
+      "end_line": 35,
+      "token_count": 24,
+      "raw_code": "// A note that stands alone,\n// long enough to keep,\n// because it has three lines.",
+      "open": [],
+      "note": "a plain comment on its own, 3 lines long, is kept (Q20)"
+    },
+    {
+      "symbol": "fourth",
+      "kind": "function",
+      "start_line": 37,
+      "end_line": 39,
+      "def_line": 37,
+      "note": "line 41, a 1-line comment on its own, is skipped",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          37,
+          39
+        ]
+      },
+      "token_count": 10,
+      "raw_code": "pub fn fourth() -> u32 {\n    4\n}"
+    },
+    {
+      "symbol": "attached",
+      "kind": "function",
+      "start_line": 43,
+      "end_line": 49,
+      "def_line": 44,
+      "note": "plain comment attached (Q20); struct Local stays inside (Q4)",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          44,
+          49
+        ]
+      },
+      "token_count": 41,
+      "raw_code": "// Plain comment directly above, so it is attached.\npub fn attached() -> u32 {\n    struct Local {\n        v: u32,\n    }\n    Local { v: 2 }.v\n}"
+    },
+    {
+      "symbol": "uds",
+      "kind": "block",
+      "start_line": 51,
+      "end_line": 51,
+      "token_count": 7,
+      "raw_code": "/// Unix domain sockets.",
+      "open": [],
+      "note": "docs attached to a module, named after it (Q19)"
+    },
+    {
+      "symbol": "bind",
+      "kind": "function",
+      "start_line": 53,
+      "end_line": 55,
+      "def_line": 53,
+      "note": "mod uds { and } lines are skipped",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          53,
+          55
+        ]
+      },
+      "token_count": 14,
+      "raw_code": "    pub fn bind() -> bool {\n        true\n    }"
+    }
+  ]
+}
