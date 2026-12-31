@@ -12,6 +12,7 @@ use vethal_core::domain::{FileRecord, NameSearchResult, Piece, PieceInfo, PieceI
 use vethal_core::store::{IndexStore, StoreError};
 
 use crate::error::map_sqlite;
+use crate::recovery::{self, OpenOutcome};
 use crate::schema::{self, MIN_SQLITE_VERSION_NUMBER};
 
 /// SQLite implementation of the engine-agnostic [`IndexStore`] contract.
@@ -26,22 +27,67 @@ pub struct SqliteIndexStore {
 }
 
 impl SqliteIndexStore {
-    /// Opens or creates an index at `db_path` for `project_root`.
-    pub fn open(db_path: impl AsRef<Path>, project_root: &str) -> Result<Self, StoreError> {
-        let runtime_version = rusqlite::version_number();
-        if runtime_version < MIN_SQLITE_VERSION_NUMBER {
-            return Err(StoreError::VersionMismatch(format!(
-                "SQLite 3.54 or newer is required (runtime reports {})",
-                rusqlite::version()
-            )));
+    /// Opens the active index in `project_dir`, recovering into a new
+    /// sequenced file when the active index is damaged or from another version.
+    pub fn open_in_dir(
+        project_dir: impl AsRef<Path>,
+        project_root: &str,
+        lock_path: impl AsRef<Path>,
+    ) -> Result<OpenOutcome, StoreError> {
+        ensure_sqlite_version()?;
+        let project_dir = project_dir.as_ref();
+        let lock_path = lock_path.as_ref();
+        std::fs::create_dir_all(project_dir).map_err(StoreError::Io)?;
+
+        if let recovery::ActiveIndex::Valid(store, path) =
+            recovery::inspect_active_index(project_dir)?
+        {
+            return Ok(OpenOutcome::new(store, false, path));
         }
 
+        recovery::recover_to_next_sequence(project_dir, project_root, lock_path)
+    }
+
+    /// Opens or creates an index at `db_path` for `project_root`.
+    pub fn open(db_path: impl AsRef<Path>, project_root: &str) -> Result<Self, StoreError> {
+        ensure_sqlite_version()?;
+
         let db_path = db_path.as_ref().to_path_buf();
-        let mut connection = Connection::open(&db_path).map_err(map_sqlite)?;
+        let mut connection = Connection::open_with_flags(
+            &db_path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         schema::initialize_or_validate(&mut connection, project_root)?;
-        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
+        Self::from_writer_connection(db_path, connection)
+    }
 
+    pub(crate) fn open_existing_validated(db_path: &Path) -> Result<Self, StoreError> {
+        let connection = open_read_write_connection(db_path)?;
+        recovery::validate_connection(&connection)?;
+        Self::from_writer_connection(db_path.to_path_buf(), connection)
+    }
+
+    pub(crate) fn open_new_connection(db_path: &Path) -> Result<Connection, StoreError> {
+        open_read_write_connection(db_path)
+    }
+
+    pub(crate) fn initialize_new(
+        db_path: &Path,
+        project_root: &str,
+        connection: Connection,
+    ) -> Result<Self, StoreError> {
+        let mut connection = connection;
+        schema::initialize_or_validate(&mut connection, project_root)?;
+        Self::from_writer_connection(db_path.to_path_buf(), connection)
+    }
+
+    fn from_writer_connection(
+        db_path: PathBuf,
+        connection: Connection,
+    ) -> Result<Self, StoreError> {
+        schema::configure_writer_pragmas(&connection).map_err(map_sqlite)?;
         Ok(Self {
             db_path,
             writer: Mutex::new(connection),
@@ -57,12 +103,37 @@ impl SqliteIndexStore {
     pub(crate) fn open_reader(&self) -> Result<Connection, StoreError> {
         let connection = Connection::open_with_flags(
             &self.db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(map_sqlite)?;
         schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
         Ok(connection)
     }
+}
+
+fn ensure_sqlite_version() -> Result<(), StoreError> {
+    if rusqlite::version_number() < MIN_SQLITE_VERSION_NUMBER {
+        return Err(StoreError::VersionMismatch(format!(
+            "SQLite 3.54 or newer is required (runtime reports {})",
+            rusqlite::version()
+        )));
+    }
+    Ok(())
+}
+
+fn open_read_write_connection(db_path: &Path) -> Result<Connection, StoreError> {
+    ensure_sqlite_version()?;
+    let connection = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(map_sqlite)?;
+    schema::configure_busy_timeout(&connection).map_err(map_sqlite)?;
+    Ok(connection)
 }
 
 fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
@@ -514,5 +585,102 @@ impl IndexStore for SqliteIndexStore {
         limit: usize,
     ) -> Result<Vec<Piece>, StoreError> {
         crate::search::search_words(self, terms, scope, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestDir;
+
+    fn file_record(rel_path: &str, marker: &str) -> FileRecord {
+        FileRecord {
+            rel_path: rel_path.to_string(),
+            sha256: format!("sha256-{marker}"),
+            size: marker.len() as u64,
+            mtime_ns: 1_700_000_000_000_000_000,
+            language: Some("Rust".to_string()),
+            generated: false,
+            indexed_at: 100,
+        }
+    }
+
+    fn piece(rel_path: &str, symbol_name: &str, code: &str, tokenized_code: &str) -> PieceInput {
+        PieceInput {
+            info: PieceInfo {
+                rel_path: rel_path.to_string(),
+                symbol_name: Some(symbol_name.to_string()),
+                symbol_tail: Some(symbol_name.to_string()),
+                trait_name: None,
+                chunk_kind: "function".to_string(),
+                start_line: 1,
+                end_line: 2,
+                def_line: Some(1),
+                part: None,
+                part_count: None,
+                token_count: (code.len() as f64 / 3.5).ceil() as u32,
+            },
+            code: code.to_string(),
+            tokenized_code: tokenized_code.to_string(),
+        }
+    }
+
+    #[test]
+    fn replace_file_disk_full_rolls_back_and_reports_storage_full() {
+        let dir = TestDir::new("vethal-sqlite-store-unit", "disk-full");
+        let db_path = dir.path().join("index-v1.db");
+        let store = SqliteIndexStore::open(&db_path, "/project/vethal").expect("open store");
+
+        let base_file = file_record("src/base.rs", "base");
+        let base_piece = piece("src/base.rs", "base", "fn base() {}\n", "base fn");
+        store
+            .replace_file(&base_file, std::slice::from_ref(&base_piece))
+            .expect("insert baseline file");
+
+        {
+            let guard = store.lock_writer().expect("writer lock");
+            let page_count: i64 = guard
+                .query_row("PRAGMA page_count", [], |row| row.get(0))
+                .expect("read page count");
+            let max_pages: i64 = guard
+                .query_row(
+                    &format!("PRAGMA max_page_count = {page_count}"),
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("limit page count");
+            assert!(max_pages >= page_count);
+        }
+
+        let big_file = file_record("src/big.rs", "big");
+        let big_code = "x".repeat(256 * 1024);
+        let big_piece = piece("src/big.rs", "big", &big_code, "big fn");
+        let result = store.replace_file(&big_file, std::slice::from_ref(&big_piece));
+
+        let error = match result {
+            Err(error) => error,
+            Ok(()) => panic!("expected disk-full failure"),
+        };
+        assert!(
+            matches!(&error, StoreError::Io(io_error) if io_error.kind() == std::io::ErrorKind::StorageFull),
+            "unexpected error: {error:?}"
+        );
+
+        assert_eq!(
+            store.file("src/base.rs").expect("read base file"),
+            Some(base_file)
+        );
+        assert_eq!(
+            store.outline("src/base.rs").expect("read base outline"),
+            vec![base_piece.info]
+        );
+        assert_eq!(store.file("src/big.rs").expect("read big file"), None);
+        assert!(
+            store
+                .search_words(&["big".to_string()], &Scope::default(), 5)
+                .expect("search big")
+                .is_empty(),
+            "failed disk-full write must roll back search rows"
+        );
     }
 }

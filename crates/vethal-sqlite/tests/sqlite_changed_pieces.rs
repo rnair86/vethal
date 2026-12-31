@@ -4,7 +4,9 @@ use vethal_core::store::{IndexStore, StoreError};
 use vethal_sqlite::SqliteIndexStore;
 
 mod common;
+mod support;
 use common::*;
+use support::TestDir;
 
 fn comparable_files(
     store: &dyn IndexStore,
@@ -36,9 +38,9 @@ fn index_fresh(store: &SqliteIndexStore, items: &[(FileRecord, Vec<PieceInput>)]
 
 #[test]
 fn replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts() {
-    let dir = TestDir::new("changed-piece");
+    let dir = TestDir::new("vethal-sqlite", "changed-piece");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     let old_file = file_record("src/lib.rs", "old", 100);
     let old_pieces = vec![
@@ -169,9 +171,9 @@ fn replacing_file_reuses_unchanged_chunk_ids_and_cleans_old_fts() {
 
 #[test]
 fn matched_piece_updates_all_changed_metadata_without_replacing_chunk_id() {
-    let dir = TestDir::new("metadata-update");
+    let dir = TestDir::new("vethal-sqlite", "metadata-update");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/meta.rs";
     let code = "fn meta() {}\n";
     let tokens = "mod meta fn";
@@ -254,9 +256,9 @@ fn matched_piece_updates_all_changed_metadata_without_replacing_chunk_id() {
 
 #[test]
 fn identical_fingerprints_pair_in_order_when_copies_are_added_or_removed() {
-    let dir = TestDir::new("duplicate-pieces");
+    let dir = TestDir::new("vethal-sqlite", "duplicate-pieces");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
 
     fn duplicate(rel_path: &str, start_line: u32) -> PieceInput {
         piece(
@@ -342,9 +344,9 @@ fn identical_fingerprints_pair_in_order_when_copies_are_added_or_removed() {
 
 #[test]
 fn reordered_duplicate_fingerprints_pair_by_start_line_order() {
-    let dir = TestDir::new("reorder-pieces");
+    let dir = TestDir::new("vethal-sqlite", "reorder-pieces");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/order.rs";
 
     fn make(rel: &str, label: &str, start_line: u32) -> PieceInput {
@@ -401,12 +403,12 @@ fn reordered_duplicate_fingerprints_pair_by_start_line_order() {
 
 #[test]
 fn sequence_of_edits_moves_renames_and_deletes_matches_fresh_index() {
-    let edited_dir = TestDir::new("sequence-edited");
-    let fresh_dir = TestDir::new("sequence-fresh");
+    let edited_dir = TestDir::new("vethal-sqlite", "sequence-edited");
+    let fresh_dir = TestDir::new("vethal-sqlite", "sequence-fresh");
     let edited = open_store(&edited_dir);
     let fresh = open_store(&fresh_dir);
-    let edited_db = edited_dir.db_path();
-    let fresh_db = fresh_dir.db_path();
+    let edited_db = edited_dir.path().join("index-v1.db");
+    let fresh_db = fresh_dir.path().join("index-v1.db");
 
     let one_rel = "src/one.rs";
     let two_rel = "src/two.rs";
@@ -572,9 +574,9 @@ fn sequence_of_edits_moves_renames_and_deletes_matches_fresh_index() {
 
 #[test]
 fn outline_same_line_ties_do_not_depend_on_chunk_id_history() {
-    let dir = TestDir::new("same-line-outline");
+    let dir = TestDir::new("vethal-sqlite", "same-line-outline");
     let store = open_store(&dir);
-    let fresh_dir = TestDir::new("same-line-outline-fresh");
+    let fresh_dir = TestDir::new("vethal-sqlite", "same-line-outline-fresh");
     let fresh = open_store(&fresh_dir);
     let rel = "src/same_line.rs";
     let b = piece(
@@ -623,9 +625,9 @@ fn outline_same_line_ties_do_not_depend_on_chunk_id_history() {
 
 #[test]
 fn outline_same_line_missing_and_empty_symbol_ties_match_fresh() {
-    let dir = TestDir::new("same-line-nullable-outline");
+    let dir = TestDir::new("vethal-sqlite", "same-line-nullable-outline");
     let store = open_store(&dir);
-    let fresh_dir = TestDir::new("same-line-nullable-outline-fresh");
+    let fresh_dir = TestDir::new("vethal-sqlite", "same-line-nullable-outline-fresh");
     let fresh = open_store(&fresh_dir);
     let rel = "src/same_line_nullable.rs";
     let mut missing_v1 = piece(
@@ -680,9 +682,9 @@ fn outline_same_line_missing_and_empty_symbol_ties_match_fresh() {
 
 #[test]
 fn failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts() {
-    let dir = TestDir::new("rollback-replace");
+    let dir = TestDir::new("vethal-sqlite", "rollback-replace");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/stable.rs";
 
     let old_file = file_record(rel, "stable", 100);
@@ -779,9 +781,9 @@ fn failed_replacement_rolls_back_preserving_previous_file_pieces_and_fts() {
 
 #[test]
 fn fingerprint_encoding_separates_missing_empty_and_field_boundaries() {
-    let dir = TestDir::new("fingerprint-encoding");
+    let dir = TestDir::new("vethal-sqlite", "fingerprint-encoding");
     let store = open_store(&dir);
-    let db_path = dir.db_path();
+    let db_path = dir.path().join("index-v1.db");
     let rel = "src/fingerprint.rs";
 
     let first = vec![piece(rel, Some("mod::same"), "function", 1, 2, "ab", "c")];

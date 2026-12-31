@@ -91,6 +91,39 @@ fn read_meta(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
     rows.collect()
 }
 
+fn map_metadata_error(error: rusqlite::Error) -> StoreError {
+    match &error {
+        rusqlite::Error::InvalidColumnType(..)
+        | rusqlite::Error::FromSqlConversionFailure(..)
+        | rusqlite::Error::Utf8Error(..) => {
+            StoreError::Corrupted(format!("malformed index_meta: {error}"))
+        }
+        _ => map_sqlite(error),
+    }
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>, StoreError> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(map_sqlite)?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(map_sqlite)?;
+    rows.collect::<Result<BTreeSet<_>, _>>().map_err(map_sqlite)
+}
+
+fn validate_index_meta_columns(conn: &Connection) -> Result<(), StoreError> {
+    let columns = table_columns(conn, "index_meta")?;
+    for required in ["key", "value"] {
+        if !columns.contains(required) {
+            return Err(StoreError::Corrupted(format!(
+                "index_meta is missing required column {required}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_meta(meta: &BTreeMap<String, String>) -> Result<(), StoreError> {
     match meta.get("schema_version") {
         Some(version) if version == SCHEMA_VERSION => {}
@@ -154,6 +187,37 @@ fn table_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     rows.collect()
 }
 
+fn validate_loaded_index(
+    tables: &BTreeSet<String>,
+    meta: &BTreeMap<String, String>,
+) -> Result<(), StoreError> {
+    validate_meta(meta)?;
+    for required in REQUIRED_TABLES {
+        if !tables.contains(required) {
+            return Err(StoreError::Corrupted(format!(
+                "index is missing required table {required}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Strictly validates an existing index without creating or modifying anything.
+///
+/// Missing tables or metadata are corruption; schema or splitter version
+/// mismatches are version mismatches.
+pub(crate) fn validate_existing(conn: &Connection) -> Result<(), StoreError> {
+    let tables = table_names(conn).map_err(map_sqlite)?;
+    if !tables.contains("index_meta") {
+        return Err(StoreError::Corrupted(
+            "index is missing required table index_meta".to_string(),
+        ));
+    }
+    validate_index_meta_columns(conn)?;
+    let meta = read_meta(conn).map_err(map_metadata_error)?;
+    validate_loaded_index(&tables, &meta)
+}
+
 /// Creates and initializes a fresh index, or validates an existing index
 /// without modifying its metadata or schema. The check and inserts share one
 /// `BEGIN IMMEDIATE` transaction so concurrent openers cannot race or leave
@@ -174,16 +238,10 @@ pub(crate) fn initialize_or_validate(
         .any(|table| tables.contains(*table));
 
     if has_meta_table {
-        let meta = read_meta(&tx).map_err(map_sqlite)?;
+        validate_index_meta_columns(&tx)?;
+        let meta = read_meta(&tx).map_err(map_metadata_error)?;
         if !meta.is_empty() {
-            validate_meta(&meta)?;
-            for required in REQUIRED_TABLES {
-                if !tables.contains(required) {
-                    return Err(StoreError::Corrupted(format!(
-                        "index is missing required table {required}"
-                    )));
-                }
-            }
+            validate_loaded_index(&tables, &meta)?;
             tx.commit().map_err(map_sqlite)?;
             return Ok(());
         }
@@ -202,4 +260,55 @@ pub(crate) fn initialize_or_validate(
     insert_meta(&tx, project_root)?;
     tx.commit().map_err(map_sqlite)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+
+    fn sqlite_failure(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(ffi::Error::new(code), Some("simulated".to_string()))
+    }
+
+    #[test]
+    fn metadata_operational_errors_are_not_classified_as_corruption() {
+        for code in [
+            ffi::SQLITE_NOMEM,
+            ffi::SQLITE_INTERRUPT,
+            ffi::SQLITE_IOERR,
+            ffi::SQLITE_ERROR,
+        ] {
+            let mapped = map_metadata_error(sqlite_failure(code));
+            assert!(
+                matches!(mapped, StoreError::Backend(_)),
+                "code {code} must stay an operational backend error"
+            );
+        }
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_BUSY)),
+            StoreError::Busy
+        ));
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_FULL)),
+            StoreError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull
+        ));
+        assert!(matches!(
+            map_metadata_error(sqlite_failure(ffi::SQLITE_CORRUPT)),
+            StoreError::Corrupted(_)
+        ));
+    }
+
+    #[test]
+    fn metadata_type_conversion_errors_are_classified_as_corruption() {
+        let wrong_type = rusqlite::Error::InvalidColumnType(
+            1,
+            "value".to_string(),
+            rusqlite::types::Type::Integer,
+        );
+        assert!(matches!(
+            map_metadata_error(wrong_type),
+            StoreError::Corrupted(_)
+        ));
+    }
 }

@@ -1,54 +1,18 @@
 //! Shared SQLite white-box test helpers.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use vethal_core::domain::{FileRecord, PieceInfo, PieceInput};
 use vethal_sqlite::SqliteIndexStore;
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-pub struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    pub fn new(name: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = target_test_root(&format!("{name}-{}-{id}", std::process::id()));
-        fs::create_dir_all(&path).expect("create test directory under target");
-        Self { path }
-    }
-
-    pub fn db_path(&self) -> PathBuf {
-        self.path.join("index-v1.db")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn target_test_root(name: &str) -> PathBuf {
-    let target = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("target"),
-    };
-    let path = target.join("test-data").join("vethal-sqlite").join(name);
-    std::path::absolute(path).expect("test directory path is absolute")
-}
+use crate::support::TestDir;
 
 pub fn open_store(dir: &TestDir) -> SqliteIndexStore {
-    SqliteIndexStore::open(dir.db_path(), "/project/vethal").expect("open SQLite store")
+    SqliteIndexStore::open(dir.path().join("index-v1.db"), "/project/vethal")
+        .expect("open SQLite store")
 }
 
 pub fn raw_conn(db_path: &Path) -> Connection {
