@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.30s
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/161d11678b65cb0f\out\rust_splitter_fixtures-161d11678b65cb0f.exe)
+
+running 1 test
+test all_canonical_rust_fixture_pieces_match_exactly ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+

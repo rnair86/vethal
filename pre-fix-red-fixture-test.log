@@ -1,0 +1,28 @@
+   Compiling vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-29-macros\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.68s
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/aa71a6b9cb36a63a\out\rust_splitter_fixtures-aa71a6b9cb36a63a.exe)
+
+running 1 test
+
+thread 'all_canonical_rust_fixture_pieces_match_exactly' (248872) panicked at crates\vethal-core\tests\rust_splitter_fixtures.rs:282:5:
+canonical Rust fixture mismatches (9):
+rust/macro_wrapped.rs: piece count expected 8, actual 3
+rust/macro_wrapped.rs piece[2] symbol_name: expected Some("TcpStream"), actual None
+rust/macro_wrapped.rs piece[2] symbol_tail: expected Some("TcpStream"), actual None
+rust/macro_wrapped.rs piece[2] chunk_kind: expected struct, actual block
+rust/macro_wrapped.rs piece[2] start_line: expected 14, actual 13
+rust/macro_wrapped.rs piece[2] end_line: expected 16, actual 42
+rust/macro_wrapped.rs piece[2] def_line: expected Some(14), actual None
+rust/macro_wrapped.rs piece[2] token_count: expected 14, actual 165
+rust/macro_wrapped.rs piece[2] code: expected "    pub struct TcpStream {\n        fd: i32,\n    }", actual "cfg_net! {\n    pub struct TcpStream {\n        fd: i32,\n    }\n\n    impl TcpStream {\n        pub fn connect(addr: &str) -> TcpStream {\n            let _ = addr;\n            TcpStream { fd: 3 }\n        }\n    }\n\n    cfg_unix! {\n        /// Returns the raw file descriptor.\n        pub fn raw_fd(s: &TcpStream) -> i32 {\n            s.fd\n        }\n\n        pub mod uds {\n            pub fn bind(path: &str) -> bool {\n                !path.is_empty()\n            }\n        }\n    }\n\n    route_table! {\n        \"/connect\" => connect_handler,\n        \"/close\" => close_handler,\n    }\n}"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test all_canonical_rust_fixture_pieces_match_exactly ... FAILED
+
+failures:
+
+failures:
+    all_canonical_rust_fixture_pieces_match_exactly
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+error: test failed, to rerun pass `-p vethal-core --test rust_splitter_fixtures`

@@ -1,0 +1,61 @@
+Baseline on 4520adc in D:\Projects\Vethal\.worktrees\review-4520adc
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling tree-sitter-language v0.1.9
+   Compiling typenum v1.20.1
+   Compiling memchr v2.8.4
+   Compiling zmij v1.0.23
+   Compiling regex-syntax v0.8.12
+   Compiling serde_core v1.0.230
+   Compiling cpufeatures v0.3.2
+   Compiling const-oid v0.10.3
+   Compiling serde_json v1.0.157
+   Compiling cfg-if v1.0.5
+   Compiling itoa v1.0.19
+   Compiling tinyvec v1.13.3
+   Compiling streaming-iterator v0.1.9
+   Compiling unicode-normalization v0.1.26
+   Compiling aho-corasick v1.1.5
+   Compiling cc v1.16.0
+   Compiling hybrid-array v0.4.16
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.3
+   Compiling regex-automata v0.4.19
+   Compiling digest v0.11.3
+   Compiling tree-sitter v0.27.3
+   Compiling tree-sitter-rust v0.24.2
+   Compiling sha2 v0.11.3
+   Compiling regex v1.13.2
+   Compiling vethal-core v0.1.0 (D:\Projects\Vethal\.worktrees\review-4520adc\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.56s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 4 tests
+test split::rust::tests::macros::split_file_handles_single_line_and_empty_brace_macro_bodies ... ok
+test split::rust::tests::macros::split_file_handles_non_item_macro_expressions_without_spurious_pieces ... ok
+test split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers ... ok
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+=== M1 depth >= to > exit=101 ===
+failures:
+    split::rust::tests::macros::split_file_caps_recursive_macro_body_depth
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p vethal-core --lib`
+=== M2 starts or ends to and exit=0 ===
+test split::rust::tests::macros::split_file_handles_non_item_macro_expressions_without_spurious_pieces ... ok
+test split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers ... ok
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.06s
+
+=== M3 recovered_named invert exit=101 ===
+    split::rust::tests::macros::split_file_handles_single_line_and_empty_brace_macro_bodies
+    split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-core --lib`

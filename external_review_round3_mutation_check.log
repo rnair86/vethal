@@ -1,0 +1,39 @@
+Baseline 0139535 in D:\Projects\Vethal\.worktrees\review-0139535
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+=== M7 nested open slash exit=101 ===
+    split::rust::tests::macros::split_file_preserves_code_after_macro_delimiter_block_comments
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-core --lib`
+=== M8 newline count condition exit=0 ===
+test split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers ... ok
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+=== M9 unclosed comment condition exit=101 ===
+    split::rust::tests::macros::split_file_preserves_code_after_macro_delimiter_block_comments
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-core --lib`
+
+=== Retest M8 on 8ccde31 (production unchanged; nested/long comment tests added) ===
+M8 on 8ccde31 exit=0
+test split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers ... ok
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+
+=== Retest M8 on f95b271 (long comment followed by code test added) ===
+M8 on f95b271 exit=101
+    split::rust::tests::macros::split_file_handles_multiline_comments_after_macro_braces
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-core --lib`

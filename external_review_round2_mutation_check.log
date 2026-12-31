@@ -1,0 +1,23 @@
+Baseline b7ccb6f in D:\Projects\Vethal\.worktrees\review-b7ccb6f
+test split::rust::tests::macros::split_file_caps_recursive_macro_body_depth ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+=== M4 open suffix invert exit=101 ===
+    split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p vethal-core --lib`
+=== M5 close suffix invert exit=101 ===
+    split::rust::tests::macros::split_file_reparses_brace_macro_bodies_with_outer_line_numbers
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p vethal-core --lib`
+=== M6 disable function collection in macro scope exit=101 ===
+    split::rust::tests::macros::split_file_extracts_macro_wrapped_methods_inside_containers
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-core --lib`

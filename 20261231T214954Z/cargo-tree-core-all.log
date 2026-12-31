@@ -1,0 +1,39 @@
+vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-29-macros\crates\vethal-core)
+Γö£ΓöÇΓöÇ sha2 v0.11.3
+Γöé   Γö£ΓöÇΓöÇ cfg-if v1.0.5
+Γöé   Γö£ΓöÇΓöÇ cpufeatures v0.3.2
+Γöé   ΓööΓöÇΓöÇ digest v0.11.3
+Γöé       Γö£ΓöÇΓöÇ block-buffer v0.12.3
+Γöé       Γöé   ΓööΓöÇΓöÇ hybrid-array v0.4.16
+Γöé       Γöé       ΓööΓöÇΓöÇ typenum v1.20.1
+Γöé       Γö£ΓöÇΓöÇ const-oid v0.10.3
+Γöé       ΓööΓöÇΓöÇ crypto-common v0.2.2
+Γöé           ΓööΓöÇΓöÇ hybrid-array v0.4.16 (*)
+Γö£ΓöÇΓöÇ tree-sitter v0.27.3
+Γöé   Γö£ΓöÇΓöÇ regex v1.13.2
+Γöé   Γöé   Γö£ΓöÇΓöÇ aho-corasick v1.1.5
+Γöé   Γöé   Γöé   ΓööΓöÇΓöÇ memchr v2.8.4
+Γöé   Γöé   Γö£ΓöÇΓöÇ memchr v2.8.4
+Γöé   Γöé   Γö£ΓöÇΓöÇ regex-automata v0.4.19
+Γöé   Γöé   Γöé   Γö£ΓöÇΓöÇ aho-corasick v1.1.5 (*)
+Γöé   Γöé   Γöé   Γö£ΓöÇΓöÇ memchr v2.8.4
+Γöé   Γöé   Γöé   ΓööΓöÇΓöÇ regex-syntax v0.8.12
+Γöé   Γöé   ΓööΓöÇΓöÇ regex-syntax v0.8.12
+Γöé   Γö£ΓöÇΓöÇ streaming-iterator v0.1.9
+Γöé   ΓööΓöÇΓöÇ tree-sitter-language v0.1.9
+Γöé   [build-dependencies]
+Γöé   ΓööΓöÇΓöÇ cc v1.16.0
+Γöé       Γö£ΓöÇΓöÇ find-msvc-tools v0.1.18
+Γöé       ΓööΓöÇΓöÇ shlex v2.0.1
+Γö£ΓöÇΓöÇ tree-sitter-rust v0.24.2
+Γöé   ΓööΓöÇΓöÇ tree-sitter-language v0.1.9
+Γöé   [build-dependencies]
+Γöé   ΓööΓöÇΓöÇ cc v1.16.0 (*)
+ΓööΓöÇΓöÇ unicode-normalization v0.1.26
+    ΓööΓöÇΓöÇ tinyvec v1.13.3
+[dev-dependencies]
+ΓööΓöÇΓöÇ serde_json v1.0.157
+    Γö£ΓöÇΓöÇ itoa v1.0.19
+    Γö£ΓöÇΓöÇ memchr v2.8.4
+    Γö£ΓöÇΓöÇ serde_core v1.0.230
+    ΓööΓöÇΓöÇ zmij v1.0.23

@@ -1,0 +1,4 @@
+    Checking crc32fast v1.5.6
+    Checking flate2 v1.2.0
+    Checking vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-29-macros\crates\vethal-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.80s
