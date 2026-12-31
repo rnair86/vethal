@@ -1,0 +1,2 @@
+PASS: cargo tree -p vethal-core has zero SQLite/rusqlite/rmcp/notify/model-runtime dependencies
+Dependencies observed: sha2, tree-sitter, tree-sitter-rust (with transitive regex/cc/tree-sitter-language), unicode-normalization

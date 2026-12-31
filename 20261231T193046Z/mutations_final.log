@@ -1,0 +1,44 @@
+=== M1-attachment-adjacency exit=101 ===
+test split::rust::tests::split_file_attaches_docs_and_attributes_with_def_line ... FAILED
+thread 'split::rust::tests::split_file_attaches_docs_and_attributes_with_def_line' (231996) panicked at crates\vethal-core\src\split\rust\tests.rs:59:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M2-long-const-threshold exit=101 ===
+test split::rust::tests::split_file_long_const_threshold_is_ten_lines_versus_eleven_lines ... FAILED
+thread 'split::rust::tests::split_file_long_const_threshold_is_ten_lines_versus_eleven_lines' (249988) panicked at crates\vethal-core\src\split\rust\tests.rs:812:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.01s
+=== M3-error-gap-condition exit=101 ===
+test split::rust::tests::split_file_covers_long_syntax_error_gap_with_80_line_windows ... FAILED
+thread 'split::rust::tests::split_file_covers_long_syntax_error_gap_with_80_line_windows' (239364) panicked at crates\vethal-core\src\split\rust\tests.rs:640:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.02s
+=== M4-container-line-map exit=101 ===
+test split::rust::tests::split_file_maps_oversized_shortened_container_parts_to_source_lines ... FAILED
+thread 'split::rust::tests::split_file_maps_oversized_shortened_container_parts_to_source_lines' (230784) panicked at crates\vethal-core\src\split\rust\tests.rs:1265:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.06s
+=== M5-comment-leading-guard exit=101 ===
+test split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition ... FAILED
+thread 'split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition' (56400) panicked at crates\vethal-core\src\split\rust\tests.rs:1134:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.01s
+=== M6-function-def-line exit=101 ===
+test split::rust::tests::split_file_uses_fn_line_as_def_line_after_modifiers ... FAILED
+thread 'split::rust::tests::split_file_uses_fn_line_as_def_line_after_modifiers' (218532) panicked at crates\vethal-core\src\split\rust\tests.rs:1154:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M7-attribute-trivia-kind exit=101 ===
+test split::rust::tests::split_file_attaches_block_doc_after_same_line_attribute ... FAILED
+thread 'split::rust::tests::split_file_attaches_block_doc_after_same_line_attribute' (240760) panicked at crates\vethal-core\src\split\rust\tests.rs:1050:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M8-skip-earliest-validation exit=101 ===
+test split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition ... FAILED
+thread 'split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition' (242996) panicked at crates\vethal-core\src\split\rust\tests.rs:1134:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M9-last-to-first-validation exit=101 ===
+test split::rust::tests::split_file_keeps_leading_docs_after_a_previous_definitions_trailing_comment ... FAILED
+thread 'split::rust::tests::split_file_keeps_leading_docs_after_a_previous_definitions_trailing_comment' (227432) panicked at crates\vethal-core\src\split\rust\tests.rs:1097:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M10-trailing-pop-condition exit=101 ===
+test split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition ... FAILED
+thread 'split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition' (238580) panicked at crates\vethal-core\src\split\rust\tests.rs:1134:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+=== M11-adjacency-inclusive exit=101 ===
+test split::rust::tests::split_file_attaches_block_doc_after_same_line_attribute ... FAILED
+thread 'split::rust::tests::split_file_attaches_block_doc_after_same_line_attribute' (238780) panicked at crates\vethal-core\src\split\rust\tests.rs:1050:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s

@@ -1,0 +1,41 @@
+   Compiling vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-26-rust-splitter\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.48s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/b2ec0baef3dc09ff\out\vethal_core-b2ec0baef3dc09ff.exe)
+
+running 33 tests
+test split::rust::tests::split_file_attaches_block_doc_after_same_line_attribute ... ok
+test split::rust::tests::split_file_emits_enum_as_enum_container ... ok
+test split::rust::tests::split_file_attaches_doc_comment_to_same_line_attribute ... ok
+test split::rust::tests::split_file_evaluates_standalone_plain_comment_runs_consecutively ... ok
+test split::rust::tests::split_file_keeps_short_const_with_trailing_comment ... ok
+test split::rust::tests::split_file_skips_block_style_license_banner ... ok
+test split::rust::tests::split_file_does_not_attach_trailing_comments_to_the_next_definition ... ok
+test split::rust::tests::split_file_attaches_docs_and_attributes_with_def_line ... ok
+test split::rust::tests::split_file_extracts_a_free_function ... ok
+test split::rust::tests::split_file_attaches_block_doc_comments_and_attributes ... ok
+test split::rust::tests::split_file_follows_fixture_q15_whole_line_raw_code_for_same_line_definitions ... ok
+test split::rust::tests::split_file_extracts_impl_type_through_reference_and_generic_wrappers ... ok
+test split::rust::tests::split_file_keeps_nested_functions_inside_the_parent ... ok
+test split::rust::tests::split_file_skips_license_and_generated_banners ... ok
+test split::rust::tests::split_file_uses_fn_line_as_def_line_after_modifiers ... ok
+test split::rust::tests::split_file_keeps_inner_docs_as_leftovers_instead_of_attaching_them ... ok
+test split::rust::tests::split_file_elides_trait_default_methods_and_keeps_signatures ... ok
+test split::rust::tests::split_file_keeps_block_comments_with_internal_blank_lines ... ok
+test split::rust::tests::split_file_keeps_valid_functions_around_a_mid_file_syntax_error ... ok
+test split::rust::tests::split_file_emits_macro_rules_as_macro_and_unparsed_macro_call_as_block ... ok
+test split::rust::tests::split_file_keeps_leading_docs_after_a_previous_definitions_trailing_comment ... ok
+test split::rust::tests::split_file_long_const_threshold_is_ten_lines_versus_eleven_lines ... ok
+test split::rust::tests::split_file_attaches_docs_and_attributes_to_long_constants ... ok
+test split::rust::tests::split_file_recovers_broken_fixture_items_and_windows_the_gap ... ok
+test split::rust::tests::split_file_emits_shortened_impl_containers_and_typed_methods ... ok
+test split::rust::tests::split_file_matches_edges_structural_rules ... ok
+test split::rust::tests::split_file_covers_long_syntax_error_gap_with_80_line_windows ... ok
+test split::rust::tests::split_file_splits_wide_rust_function_by_bytes ... ok
+test split::rust::tests::split_file_splits_long_trait_method_parts_preserving_metadata ... ok
+test split::rust::tests::split_file_maps_oversized_shortened_container_parts_to_source_lines ... ok
+test split::rust::tests::split_file_handles_deeply_nested_rust_expressions_iteratively ... ok
+test split::rust::tests::split_file_deduplicates_oversized_parts_across_error_windows ... ok
+test split::rust::tests::split_file_attaches_a_long_leading_comment_sequence_linearly ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.36s
+

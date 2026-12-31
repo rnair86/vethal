@@ -1,0 +1,12 @@
+PASS broken.rs: 4 pieces exact
+PASS crlf.rs: 4 pieces exact
+PASS edges.rs: 11 pieces exact
+PASS empty.rs: 0 pieces exact
+PASS generated.rs: 4 pieces exact
+PASS license_header.rs: 1 pieces exact
+PASS long_function.rs: 7 pieces exact
+PASS macro_wrapped.rs: 2 in-scope macro_rules pieces exact (macro-invocation body re-parsing deferred to #29)
+PASS methods.rs: 10 pieces exact
+PASS nested.rs: 2 pieces exact
+PASS unicode.rs: 5 pieces exact
+ALL OK
