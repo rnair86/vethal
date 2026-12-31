@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/c71adf140b2539e4\out\vethal_core-c71adf140b2539e4.exe)
+
+running 10 tests
+test split::oversize::tests::splits_201_line_piece_into_fixture_windows ... ok
+test split::oversize::tests::splits_201_line_piece_with_trailing_empty_line ... ok
+test split::oversize::tests::piece_within_line_and_byte_limits_is_returned_unchanged ... ok
+test split::oversize::tests::splits_230_line_piece_like_rust_long_function_fixture ... ok
+test split::oversize::tests::splits_single_line_over_7000_bytes_at_utf8_boundaries ... ok
+test split::oversize::tests::avoids_overlap_only_subset_part_before_near_limit_line ... ok
+test split::oversize::tests::splits_oversized_line_inside_multiline_piece ... ok
+test split::oversize::tests::splits_oversized_piece_with_empty_final_line_preserving_line_range ... ok
+test split::oversize::tests::splits_byte_heavy_piece_with_1000_byte_overlap_cap ... ok
+test split::oversize::tests::omits_blank_span_after_oversized_line ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.03s
+

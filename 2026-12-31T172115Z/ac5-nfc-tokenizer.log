@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/c71adf140b2539e4\out\vethal_core-c71adf140b2539e4.exe)
+
+running 8 tests
+test split::tokens::tests::estimate_tokens_rounds_up_bytes_over_3_5 ... ok
+test split::tokens::tests::symbol_tail_returns_final_segment_after_double_colon ... ok
+test split::tokens::tests::tokenizer_handles_empty_inputs_without_extra_spaces ... ok
+test split::tokens::tests::tokenizer_nfc_normalizes_inputs_and_output ... ok
+test split::tokens::tests::tokenizer_handles_underscore_runs_digits_and_unicode ... ok
+test split::tokens::tests::tokenizer_includes_path_symbol_trait_and_deduplicates_subwords ... ok
+test split::tokens::tests::tokenizer_splits_underscore_edges_and_keeps_digits_with_words ... ok
+test split::tokens::tests::tokenizer_keeps_whole_identifier_and_appends_lowercase_subwords ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 0.00s
+

@@ -1,0 +1,73 @@
+   Compiling vethal-core v0.1.0 (<worktree>\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.30s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/c71adf140b2539e4\out\vethal_core-c71adf140b2539e4.exe)
+
+running 59 tests
+test domain::tests::piece_input_carries_search_words_but_piece_does_not ... ok
+test paths::tests::normalize_project_path_handles_prefixes_slashes_and_case ... ok
+test domain::tests::scope_default_has_all_filters_unset ... ok
+test paths::tests::different_project_paths_have_different_keys ... ok
+test paths::tests::windows_path_spellings_share_one_project_key ... ok
+test paths::tests::project_key_matches_known_digest_prefix ... ok
+test query::tests::empty_and_whitespace_terms_return_none ... ok
+test paths::tests::index_dir_and_sync_lock_path_follow_data_dir_layout ... ok
+test query::tests::terms_are_normalized_to_unicode_nfc ... ok
+test query::tests::internal_whitespace_stays_inside_the_quotes ... ok
+test query::tests::multiple_terms_join_with_spaces_and_drop_empty_terms ... ok
+test split::normalize::tests::normalize_source_strips_leading_bom_and_line_endings ... ok
+test split::normalize::tests::strip_bom_removes_only_one_leading_bom ... ok
+test query::tests::search_operators_and_punctuation_are_quoted ... ok
+test query::tests::internal_quotes_are_doubled ... ok
+test split::normalize::tests::line_index_matches_trailing_newline_and_empty_file_semantics ... ok
+test split::normalize::tests::line_index_slices_lines_and_tracks_byte_offsets ... ok
+test split::normalize::tests::normalize_newlines_handles_crlf_lone_cr_and_lf ... ok
+test query::tests::plain_and_code_names_are_wrapped_in_quotes ... ok
+test split::tokens::tests::tokenizer_handles_empty_inputs_without_extra_spaces ... ok
+test split::normalize::tests::split_file_strips_bom_and_crlf_with_accurate_piece_line_ranges ... ok
+test split::normalize::tests::nfc_composes_decomposed_accented_letters ... ok
+test split::tests::language_from_path_detects_rust_case_insensitively ... ok
+test query::tests::nul_bytes_are_rejected_for_the_whole_query ... ok
+test split::normalize::tests::split_file_returns_empty_output_for_empty_and_whitespace_only_sources ... ok
+test split::window::tests::windows_offset_line_numbers_and_preserve_inner_blank_lines ... ok
+test paths::tests::project_key_for_path_reports_missing_path ... ok
+test store::tests::store_error_display_formats_each_variant ... ok
+test split::tokens::tests::estimate_tokens_rounds_up_bytes_over_3_5 ... ok
+test split::tokens::tests::symbol_tail_returns_final_segment_after_double_colon ... ok
+test split::tokens::tests::tokenizer_handles_underscore_runs_digits_and_unicode ... ok
+test split::tokens::tests::tokenizer_nfc_normalizes_inputs_and_output ... ok
+test split::tokens::tests::tokenizer_includes_path_symbol_trait_and_deduplicates_subwords ... ok
+test split::tokens::tests::tokenizer_keeps_whole_identifier_and_appends_lowercase_subwords ... ok
+test split::tokens::tests::tokenizer_splits_underscore_edges_and_keeps_digits_with_words ... ok
+test split::window::tests::windows_return_empty_for_empty_or_whitespace_only_inputs ... ok
+test store::tests::index_store_is_object_safe_and_exercises_all_methods ... ok
+test split::window::tests::windows_skip_blank_windows_inside_non_blank_input ... ok
+test split::tests::split_file_returns_no_pieces_for_empty_or_whitespace_only_sources ... ok
+test paths::tests::project_key_for_path_canonicalizes_relative_and_parent_segments ... ok
+test split::tests::split_file_detects_rust_and_still_uses_fallback_windows_temporarily ... ok
+test paths::tests::project_key_for_path_resolves_symlink ... ok
+test split::tests::split_file_emits_160_line_plain_text_fallback_windows ... ok
+test split::oversize::tests::splits_201_line_piece_into_fixture_windows ... ok
+test split::oversize::tests::splits_201_line_piece_with_trailing_empty_line ... ok
+test split::oversize::tests::piece_within_line_and_byte_limits_is_returned_unchanged ... ok
+test split::oversize::tests::splits_230_line_piece_like_rust_long_function_fixture ... ok
+test split::window::tests::windows_cover_160_lines_with_80_line_stride_and_15_overlap ... ok
+test split::tests::split_file_applies_oversize_splitting_to_fallback_windows ... ok
+test split::oversize::tests::splits_oversized_line_inside_multiline_piece ... ok
+test split::oversize::tests::avoids_overlap_only_subset_part_before_near_limit_line ... ok
+test split::oversize::tests::splits_single_line_over_7000_bytes_at_utf8_boundaries ... ok
+test split::oversize::tests::omits_blank_span_after_oversized_line ... ok
+test split::oversize::tests::splits_oversized_piece_with_empty_final_line_preserving_line_range ... ok
+test split::oversize::tests::splits_byte_heavy_piece_with_1000_byte_overlap_cap ... ok
+test split::window::tests::windows_handle_79_80_81_145_200_and_211_line_boundaries ... ok
+test split::tests::split_file_renumbers_single_surviving_part_from_split_windows ... ok
+test split::tests::split_file_renumbers_surviving_parts_after_overlap_removal ... ok
+test split::tests::split_file_deduplicates_oversize_parts_from_overlapping_windows ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests vethal_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
