@@ -1,7 +1,7 @@
 use tree_sitter::{Node, Point, Range, Tree};
 
 use super::super::normalize::nfc;
-use super::{PieceDraft, RustSplitter, function_def_line, node_lines, rust_parser};
+use super::{PieceDraft, RustSplitter, function_def_line, mark_lines, node_lines, rust_parser};
 
 const MAX_MACRO_DEPTH: usize = 8;
 
@@ -48,15 +48,6 @@ impl<'a> RustSplitter<'a> {
         self.collect_macro_scope(body, macro_depth, out, false);
     }
 
-    fn collect_macro_members(
-        &mut self,
-        root: Node<'_>,
-        macro_depth: usize,
-        out: &mut Vec<MacroMember>,
-    ) {
-        self.collect_macro_scope(root, macro_depth, out, true);
-    }
-
     fn collect_macro_scope(
         &mut self,
         scope: Node<'_>,
@@ -79,7 +70,7 @@ impl<'a> RustSplitter<'a> {
                     {
                         let body_root = body_tree.root_node();
                         self.collect_line_masks(body_root);
-                        self.collect_macro_members(body_root, macro_depth + 1, out);
+                        self.collect_macro_scope(body_root, macro_depth + 1, out, true);
                     }
                 }
                 _ => {}
@@ -155,34 +146,40 @@ impl<'a> RustSplitter<'a> {
             token_tree.start_byte().min(open_end)
         };
         let after_open = token_tree.start_byte() + 1;
-        let open_suffix = if after_open <= open_end {
-            &self.source[after_open..open_end]
-        } else {
-            ""
-        };
         if self.source[open_start..open_prefix_end].trim().is_empty()
-            && delimiter_tail_is_only_delimiters(open_suffix)
+            && let Some(span) = delimiter_tail_span(&self.source[after_open..])
         {
-            self.delimiter_lines[tree_start as usize] = true;
+            mark_lines(
+                &mut self.delimiter_lines,
+                tree_start,
+                tree_start.saturating_add(span.saturating_sub(1)),
+            );
         }
         let close_idx = (tree_end - 1) as usize;
         let close_start = self.line_starts[close_idx];
         let close_end = close_start + self.lines[close_idx].len();
         let closing_brace = token_tree.end_byte().saturating_sub(1);
         if tree_end != tree_start && closing_brace >= close_start && closing_brace <= close_end {
-            let after_close = token_tree.end_byte().min(close_end);
-            let close_suffix = &self.source[after_close..close_end];
+            let after_close = token_tree.end_byte();
             if self.source[close_start..closing_brace].trim().is_empty()
-                && delimiter_tail_is_only_delimiters(close_suffix)
+                && let Some(span) = delimiter_tail_span(&self.source[after_close..])
             {
-                self.delimiter_lines[tree_end as usize] = true;
+                mark_lines(
+                    &mut self.delimiter_lines,
+                    tree_end,
+                    tree_end.saturating_add(span.saturating_sub(1)),
+                );
             }
         }
         if macro_end > tree_end {
             for line in (tree_end + 1)..=macro_end {
-                let text = self.lines[(line - 1) as usize].trim();
-                if delimiter_tail_is_only_delimiters(text) {
-                    self.delimiter_lines[line as usize] = true;
+                let start = self.line_starts[(line - 1) as usize];
+                if let Some(span) = delimiter_tail_span(&self.source[start..]) {
+                    mark_lines(
+                        &mut self.delimiter_lines,
+                        line,
+                        line.saturating_add(span.saturating_sub(1)),
+                    );
                 }
             }
         }
@@ -226,40 +223,38 @@ impl<'a> RustSplitter<'a> {
     }
 }
 
-fn delimiter_tail_is_only_delimiters(tail: &str) -> bool {
-    let mut rest = tail.trim_start();
-    loop {
-        if rest.is_empty() {
-            return true;
-        }
-        if rest.starts_with("//") {
-            return true;
-        }
-        if let Some(after_open) = rest.strip_prefix("/*") {
-            let bytes = after_open.as_bytes();
-            let mut depth = 1usize;
-            let mut index = 0usize;
-            while index + 1 < bytes.len() && depth > 0 {
-                if bytes[index] == b'/' && bytes[index + 1] == b'*' {
-                    depth += 1;
-                    index += 2;
-                } else if bytes[index] == b'*' && bytes[index + 1] == b'/' {
-                    depth -= 1;
-                    index += 2;
-                } else {
-                    index += 1;
+fn delimiter_tail_span(tail: &str) -> Option<u32> {
+    let bytes = tail.as_bytes();
+    let mut index = 0usize;
+    let mut newlines = 0u32;
+    while index < bytes.len() {
+        match bytes[index] {
+            b' ' | b'\t' | b'\r' | b';' => index += 1,
+            b'\n' => return Some(1 + newlines),
+            b'/' if bytes.get(index + 1) == Some(&b'/') => return Some(1 + newlines),
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                let mut depth = 1usize;
+                index += 2;
+                while index < bytes.len() && depth > 0 {
+                    if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                        depth += 1;
+                        index += 2;
+                    } else if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                        depth -= 1;
+                        index += 2;
+                    } else {
+                        if bytes[index] == b'\n' {
+                            newlines += 1;
+                        }
+                        index += 1;
+                    }
+                }
+                if depth != 0 {
+                    return None;
                 }
             }
-            if depth != 0 {
-                return false;
-            }
-            rest = after_open[index..].trim_start();
-            continue;
+            _ => return None,
         }
-        if let Some(after_semicolon) = rest.strip_prefix(';') {
-            rest = after_semicolon.trim_start();
-            continue;
-        }
-        return false;
     }
+    Some(1 + newlines)
 }

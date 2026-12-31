@@ -391,3 +391,54 @@ fn split_file_preserves_code_after_macro_delimiter_block_comments() {
     assert_eq!(output.pieces[0].info.start_line, 2);
     assert_eq!(output.pieces[0].info.end_line, 2);
 }
+
+#[test]
+fn split_file_handles_multiline_comments_after_macro_braces() {
+    let closing_no_code = "m! {\n    pub fn f() {}\n} /* note\n continued */\n";
+    let output = split_file("src/macro_multiline_tail.rs", closing_no_code);
+    assert_eq!(output.pieces.len(), 1);
+    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+    assert_eq!(output.pieces[0].info.start_line, 2);
+    assert_eq!(output.pieces[0].info.end_line, 2);
+
+    let opening_no_code = "m! { /* note\n continued */\n    pub fn f() {}\n}\n";
+    let output = split_file("src/macro_multiline_open.rs", opening_no_code);
+    assert_eq!(output.pieces.len(), 1);
+    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+    assert_eq!(output.pieces[0].info.start_line, 3);
+    assert_eq!(output.pieces[0].info.end_line, 3);
+
+    let closing_then_code =
+        "m! {\n    pub fn f() {}\n} /* note\n continued */ const FLAG: bool = true;\n";
+    let output = split_file("src/macro_multiline_tail_code.rs", closing_then_code);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert!(
+        summary.contains(&(Some("f"), "function", 2, 2, Some(2))),
+        "missing extracted function: {summary:?}"
+    );
+    assert!(
+        output
+            .pieces
+            .iter()
+            .any(|piece| piece.info.symbol_name.is_none()
+                && piece.code.contains("const FLAG: bool = true;")),
+        "code after multiline comment terminator was dropped: {:?}",
+        output
+            .pieces
+            .iter()
+            .map(|piece| piece.code.as_str())
+            .collect::<Vec<_>>()
+    );
+}
