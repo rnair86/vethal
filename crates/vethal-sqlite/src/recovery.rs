@@ -413,23 +413,13 @@ fn verify_opened_reserved(
 }
 
 #[cfg(unix)]
-fn unix_fd_path(fd: i32) -> PathBuf {
-    #[cfg(target_os = "linux")]
-    {
-        PathBuf::from(format!("/proc/self/fd/{fd}"))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        PathBuf::from(format!("/dev/fd/{fd}"))
-    }
-}
-
-#[cfg(unix)]
 fn verify_unix_connection_identity(
     connection: &Connection,
     expected: FileIdentity,
 ) -> Result<(), StoreError> {
     use std::ffi::c_void;
+    use std::mem::ManuallyDrop;
+    use std::os::unix::io::FromRawFd;
 
     use rusqlite::ffi;
 
@@ -465,7 +455,10 @@ fn verify_unix_connection_identity(
             "SQLite main file descriptor is invalid".to_string(),
         ));
     }
-    let metadata = fs::metadata(unix_fd_path(fd)).map_err(StoreError::Io)?;
+    // SAFETY: the descriptor is owned by the SQLite connection; ManuallyDrop
+    // only borrows it for fstat through File::metadata and never closes it.
+    let borrowed = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+    let metadata = borrowed.metadata().map_err(StoreError::Io)?;
     if !metadata.is_file() {
         return Err(StoreError::Backend(
             "SQLite main file is not a regular file".to_string(),
