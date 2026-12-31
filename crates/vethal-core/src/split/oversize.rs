@@ -3,7 +3,6 @@
 use crate::domain::{PieceInfo, PieceInput};
 
 use super::Language;
-use super::normalize::LineIndex;
 use super::tokens::{estimate_tokens, tokenize_search_words};
 
 /// Maximum lines allowed in an unsplit Piece.
@@ -28,8 +27,7 @@ struct Segment {
 /// `token_count` and `tokenized_code` for each part's code. A Piece within both
 /// limits is returned unchanged as a single-element vector.
 pub(crate) fn split_oversize(piece: PieceInput, language: Option<Language>) -> Vec<PieceInput> {
-    let line_index = LineIndex::new(&piece.code);
-    let lines = line_index.lines(&piece.code);
+    let lines: Vec<&str> = piece.code.split('\n').collect();
     if lines.len() <= MAX_PIECE_LINES && piece.code.len() <= MAX_PIECE_BYTES {
         return vec![piece];
     }
@@ -92,16 +90,22 @@ fn split_segments(lines: &[&str]) -> Vec<Segment> {
 
         let window_len = end - start + 1;
         let max_overlap = (window_len - 1).min(PART_OVERLAP_LINES);
+        let next_line_len = lines[end + 1].len();
         let mut overlap = 0usize;
-        while overlap < max_overlap {
-            let candidate_start = end - overlap;
-            if line_slice_byte_len(lines, candidate_start, end) > PART_OVERLAP_BYTES {
-                break;
+        if next_line_len <= MAX_PIECE_BYTES {
+            for candidate in (1..=max_overlap).rev() {
+                let overlap_start = end + 1 - candidate;
+                let overlap_bytes = line_slice_byte_len(lines, overlap_start, end);
+                if overlap_bytes > PART_OVERLAP_BYTES {
+                    continue;
+                }
+                if overlap_bytes + 1 + next_line_len <= MAX_PIECE_BYTES {
+                    overlap = candidate;
+                    break;
+                }
             }
-            overlap += 1;
         }
-        let next_start = end - overlap + 1;
-        start = next_start.max(start + 1);
+        start = end - overlap + 1;
     }
     segments
 }
@@ -360,6 +364,67 @@ mod tests {
         assert_eq!(parts[0].code.len(), 7_000);
         assert_eq!(parts[1].code, "aaaaa");
         assert_eq!(parts[2].code, "tail");
+        assert_all_parts_within_limits(&parts);
+    }
+
+    #[test]
+    fn splits_201_line_piece_with_trailing_empty_line() {
+        let mut lines: Vec<String> = (0..200).map(|index| format!("line {index}")).collect();
+        lines.push(String::new());
+        let code = lines.join("\n");
+        assert!(code.ends_with('\n'));
+        let original = make_piece(5, &code);
+        let parts = split_oversize(original, Some(Language::Rust));
+
+        let ranges: Vec<(u32, u32)> = parts
+            .iter()
+            .map(|part| (part.info.start_line, part.info.end_line))
+            .collect();
+        assert_eq!(ranges, vec![(5, 84), (70, 149), (135, 205)]);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[2].code, lines[130..201].join("\n"));
+        assert!(parts[2].code.ends_with('\n'));
+        assert_eq!(parts[2].info.end_line, 205);
+        assert_all_parts_within_limits(&parts);
+    }
+
+    #[test]
+    fn splits_oversized_piece_with_empty_final_line_preserving_line_range() {
+        let mut lines: Vec<String> = (0..79).map(|_| "x".repeat(100)).collect();
+        lines.push(String::new());
+        let code = lines.join("\n");
+        assert!(code.len() > 7_000);
+        assert!(code.ends_with('\n'));
+        let original = make_piece(5, &code);
+        let parts = split_oversize(original, Some(Language::Rust));
+
+        let ranges: Vec<(u32, u32)> = parts
+            .iter()
+            .map(|part| (part.info.start_line, part.info.end_line))
+            .collect();
+        assert_eq!(ranges, vec![(5, 73), (65, 84)]);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[1].code, lines[60..80].join("\n"));
+        assert!(parts[1].code.ends_with('\n'));
+        assert_eq!(parts[1].info.end_line, 84);
+        assert_all_parts_within_limits(&parts);
+    }
+
+    #[test]
+    fn avoids_overlap_only_subset_part_before_near_limit_line() {
+        let code = format!("a\nb\n{}", "x".repeat(6_999));
+        assert!(code.len() > 7_000);
+        let original = make_piece(1, &code);
+        let parts = split_oversize(original, Some(Language::Rust));
+
+        let ranges: Vec<(u32, u32)> = parts
+            .iter()
+            .map(|part| (part.info.start_line, part.info.end_line))
+            .collect();
+        assert_eq!(ranges, vec![(1, 2), (3, 3)]);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].code, "a\nb");
+        assert_eq!(parts[1].code, "x".repeat(6_999));
         assert_all_parts_within_limits(&parts);
     }
 }
