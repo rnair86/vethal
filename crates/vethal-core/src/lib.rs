@@ -4,6 +4,7 @@ pub mod domain;
 pub mod error;
 pub mod paths;
 pub mod query;
+pub mod split;
 pub mod store;
 #[cfg(any(test, feature = "contract-tests"))]
 pub mod store_contract;
