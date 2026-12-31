@@ -1,0 +1,193 @@
+{
+  "file": "methods.rs",
+  "language": "rust",
+  "case": "methods in impl blocks, trait, trait impl, enum, doc comment + attribute",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 797,
+  "lines": 42,
+  "sha256": "efb53e6828758d4b2c94e6f440a10cbb5b3fe3cceaf6520c6ec475ac995ff523",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "Config",
+      "kind": "struct",
+      "start_line": 3,
+      "end_line": 6,
+      "def_line": 3,
+      "open": [],
+      "check": {
+        "node": "struct_item",
+        "lines": [
+          3,
+          6
+        ]
+      },
+      "token_count": 19,
+      "raw_code": "pub struct Config {\n    pub name: String,\n    pub retries: u32,\n}"
+    },
+    {
+      "symbol": "Config",
+      "kind": "impl",
+      "start_line": 8,
+      "end_line": 17,
+      "def_line": 8,
+      "open": [],
+      "check": {
+        "node": "impl_item",
+        "lines": [
+          8,
+          17
+        ]
+      },
+      "elided": true,
+      "token_count": 36,
+      "raw_code": "impl Config {\n    pub fn new(name: &str) -> Self { ... }\n\n    pub fn with_retries(mut self, retries: u32) -> Self { ... }\n}"
+    },
+    {
+      "symbol": "Config::new",
+      "kind": "method",
+      "start_line": 9,
+      "end_line": 11,
+      "def_line": 9,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          9,
+          11
+        ]
+      },
+      "token_count": 28,
+      "raw_code": "    pub fn new(name: &str) -> Self {\n        Config { name: name.to_string(), retries: 3 }\n    }"
+    },
+    {
+      "symbol": "Config::with_retries",
+      "kind": "method",
+      "start_line": 13,
+      "end_line": 16,
+      "def_line": 13,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          13,
+          16
+        ]
+      },
+      "token_count": 31,
+      "raw_code": "    pub fn with_retries(mut self, retries: u32) -> Self {\n        self.retries = retries;\n        self\n    }"
+    },
+    {
+      "symbol": "Config",
+      "kind": "impl",
+      "start_line": 19,
+      "end_line": 23,
+      "def_line": 19,
+      "trait": "fmt::Display",
+      "open": [],
+      "check": {
+        "node": "impl_item",
+        "lines": [
+          19,
+          23
+        ]
+      },
+      "elided": true,
+      "token_count": 29,
+      "raw_code": "impl fmt::Display for Config {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { ... }\n}"
+    },
+    {
+      "symbol": "Config::fmt",
+      "kind": "method",
+      "start_line": 20,
+      "end_line": 22,
+      "def_line": 20,
+      "trait": "fmt::Display",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          20,
+          22
+        ]
+      },
+      "token_count": 35,
+      "raw_code": "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"{} ({})\", self.name, self.retries)\n    }"
+    },
+    {
+      "symbol": "Store",
+      "kind": "interface",
+      "start_line": 25,
+      "end_line": 31,
+      "def_line": 25,
+      "note": "fn get has no body: no chunk, stays in this text (Q12)",
+      "open": [],
+      "check": {
+        "node": "trait_item",
+        "lines": [
+          25,
+          31
+        ]
+      },
+      "elided": true,
+      "token_count": 39,
+      "raw_code": "pub trait Store {\n    fn get(&self, key: &str) -> Option<String>;\n\n    fn get_or(&self, key: &str, fallback: &str) -> String { ... }\n}"
+    },
+    {
+      "symbol": "Store::get_or",
+      "kind": "method",
+      "start_line": 28,
+      "end_line": 30,
+      "def_line": 28,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          28,
+          30
+        ]
+      },
+      "token_count": 37,
+      "raw_code": "    fn get_or(&self, key: &str, fallback: &str) -> String {\n        self.get(key).unwrap_or_else(|| fallback.to_string())\n    }"
+    },
+    {
+      "symbol": "Mode",
+      "kind": "enum",
+      "start_line": 33,
+      "end_line": 36,
+      "def_line": 33,
+      "open": [],
+      "check": {
+        "node": "enum_item",
+        "lines": [
+          33,
+          36
+        ]
+      },
+      "token_count": 11,
+      "raw_code": "pub enum Mode {\n    Fast,\n    Safe,\n}"
+    },
+    {
+      "symbol": "load",
+      "kind": "function",
+      "start_line": 38,
+      "end_line": 42,
+      "def_line": 40,
+      "note": "doc comment and attribute attached (Q7)",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          40,
+          42
+        ]
+      },
+      "token_count": 28,
+      "raw_code": "/// Loads the config from disk.\n#[inline]\npub fn load() -> Config {\n    Config::new(\"default\")\n}"
+    }
+  ]
+}

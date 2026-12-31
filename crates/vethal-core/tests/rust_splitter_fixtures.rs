@@ -1,148 +1,101 @@
 //! Exact parity checks against the canonical Rust chunker fixtures.
 //!
-//! The canonical archive is read through `VETHAL_CHUNKER_FIXTURES_ZIP` when
-//! set, otherwise from the documented local archive location. Fixtures outrank
-//! prose, so every Rust fixture piece must match every output field exactly.
+//! The checked-in Rust fixture subset under `tests/fixtures/rust/` is copied
+//! byte-for-byte from `vetaal-chunker-fixtures.zip` and verified against the
+//! canonical manifest hashes. Fixtures outrank prose, so every Rust fixture
+//! piece must match every output field exactly.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use flate2::read::DeflateDecoder;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use vethal_core::split::split_file;
 
-const DEFAULT_FIXTURES_ZIP: &str =
-    r"D:\Projects\CodeIndex\duet\j4-harness+j5lab\vetaal-chunker-fixtures.zip";
-
-fn fixtures_zip_path() -> PathBuf {
-    match std::env::var_os("VETHAL_CHUNKER_FIXTURES_ZIP") {
-        Some(value) if !value.is_empty() => PathBuf::from(value),
-        _ => PathBuf::from(DEFAULT_FIXTURES_ZIP),
-    }
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        bytes[offset],
-        bytes[offset + 1],
-        bytes[offset + 2],
-        bytes[offset + 3],
-    ])
-}
-
-fn find_eocd(bytes: &[u8]) -> usize {
-    let min = bytes.len().saturating_sub(65_536);
-    for offset in (min..=bytes.len().saturating_sub(4)).rev() {
-        if bytes[offset..offset + 4] == [0x50, 0x4b, 0x05, 0x06] {
-            return offset;
+fn load_rust_fixtures() -> Vec<(String, String, Value)> {
+    let root = fixtures_root();
+    let rust_dir = root.join("rust");
+    let mut expected_names = BTreeSet::new();
+    let mut source_names = BTreeSet::new();
+    for entry in fs::read_dir(&rust_dir)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", rust_dir.display()))
+    {
+        let name = entry
+            .expect("fixture directory entry")
+            .file_name()
+            .into_string()
+            .expect("fixture file name is UTF-8");
+        if name.ends_with(".expected.json") {
+            expected_names.insert(name);
+        } else if name.ends_with(".rs") {
+            source_names.insert(name);
         }
     }
-    panic!("fixture archive has no ZIP end-of-central-directory record");
-}
-
-fn inflate_entry(method: u16, compressed: &[u8], name: &str) -> Vec<u8> {
-    match method {
-        0 => compressed.to_vec(),
-        8 => {
-            let mut decoder = DeflateDecoder::new(compressed);
-            let mut output = Vec::new();
-            decoder
-                .read_to_end(&mut output)
-                .unwrap_or_else(|error| panic!("failed to inflate fixture {name}: {error}"));
-            output
-        }
-        other => panic!("fixture archive entry {name} uses unsupported method {other}"),
-    }
-}
-
-fn read_zip_entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
-    let bytes = fs::read(path).unwrap_or_else(|error| {
-        panic!("failed to read fixture archive {}: {error}", path.display())
-    });
-    let eocd = find_eocd(&bytes);
-    let entry_count = usize::from(read_u16(&bytes, eocd + 10));
-    let central_offset = read_u32(&bytes, eocd + 16) as usize;
-    let mut entries = BTreeMap::new();
-    let mut cursor = central_offset;
-    for _ in 0..entry_count {
-        assert_eq!(
-            &bytes[cursor..cursor + 4],
-            &[0x50, 0x4b, 0x01, 0x02],
-            "bad central-directory signature"
-        );
-        let method = read_u16(&bytes, cursor + 10);
-        let compressed_size = read_u32(&bytes, cursor + 20) as usize;
-        let name_len = usize::from(read_u16(&bytes, cursor + 28));
-        let extra_len = usize::from(read_u16(&bytes, cursor + 30));
-        let comment_len = usize::from(read_u16(&bytes, cursor + 32));
-        let local_offset = read_u32(&bytes, cursor + 42) as usize;
-        let name = String::from_utf8(bytes[cursor + 46..cursor + 46 + name_len].to_vec())
-            .expect("fixture archive entry name is UTF-8");
-        let local_name_len = usize::from(read_u16(&bytes, local_offset + 26));
-        let local_extra_len = usize::from(read_u16(&bytes, local_offset + 28));
-        let data_start = local_offset + 30 + local_name_len + local_extra_len;
-        let compressed = &bytes[data_start..data_start + compressed_size];
-        if name.ends_with('/') {
-            cursor += 46 + name_len + extra_len + comment_len;
-            continue;
-        }
-        let data = inflate_entry(method, compressed, &name);
-        entries.insert(name, data);
-        cursor += 46 + name_len + extra_len + comment_len;
-    }
-    entries
-}
-
-fn load_rust_fixtures(entries: &BTreeMap<String, Vec<u8>>) -> Vec<(String, String, Value)> {
-    let mut expected_paths = BTreeSet::new();
-    for name in entries.keys() {
-        if let Some((_, tail)) = name.split_once("/rust/")
-            && tail.ends_with(".expected.json")
-        {
-            expected_paths.insert(name.clone());
-        }
-    }
-    assert!(
-        !expected_paths.is_empty(),
-        "no Rust fixture expectations found in archive"
+    assert_eq!(
+        expected_names.len(),
+        source_names.len(),
+        "every checked-in Rust fixture source must have an expected JSON file"
     );
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(root.join("manifest.json")).expect("read canonical fixture manifest"),
+    )
+    .expect("parse canonical fixture manifest");
 
-    expected_paths
+    expected_names
         .into_iter()
         .map(|expected_name| {
             let source_name = expected_name
                 .strip_suffix(".expected.json")
-                .expect("expected suffix checked above")
-                .to_string();
+                .expect("expected suffix checked above");
             assert!(
-                source_name.ends_with(".rs"),
-                "unexpected Rust fixture name {source_name}"
+                source_names.contains(source_name),
+                "missing checked-in Rust fixture source {source_name}"
             );
-            let source_bytes = entries
-                .get(&source_name)
-                .unwrap_or_else(|| panic!("missing Rust fixture source {source_name}"));
-            let source = String::from_utf8(source_bytes.clone())
+            let source_bytes = fs::read(rust_dir.join(source_name))
+                .unwrap_or_else(|error| panic!("failed to read {source_name}: {error}"));
+            let manifest_key = format!("rust/{source_name}");
+            let manifest_entry = manifest
+                .get(&manifest_key)
+                .unwrap_or_else(|| panic!("manifest missing {manifest_key}"));
+            let expected_sha = manifest_entry["sha256"]
+                .as_str()
+                .expect("manifest sha256 is a string");
+            let expected_bytes = manifest_entry["bytes"]
+                .as_u64()
+                .expect("manifest bytes is a number");
+            let mut hasher = Sha256::new();
+            hasher.update(&source_bytes);
+            let digest = hasher.finalize();
+            let mut actual_sha = String::with_capacity(digest.len() * 2);
+            for byte in digest {
+                write!(&mut actual_sha, "{byte:02x}").expect("writing to String cannot fail");
+            }
+            assert_eq!(
+                actual_sha, expected_sha,
+                "checked-in fixture {source_name} does not match canonical manifest sha256"
+            );
+            assert_eq!(
+                source_bytes.len() as u64,
+                expected_bytes,
+                "checked-in fixture {source_name} byte count does not match canonical manifest"
+            );
+            let source = String::from_utf8(source_bytes)
                 .unwrap_or_else(|error| panic!("fixture {source_name} is not UTF-8: {error}"));
-            let expected_json = entries
-                .get(&expected_name)
-                .expect("expected path came from map keys");
-            let expected: Value = serde_json::from_slice(expected_json)
+            let expected_json = fs::read(rust_dir.join(&expected_name))
+                .unwrap_or_else(|error| panic!("failed to read {expected_name}: {error}"));
+            let expected: Value = serde_json::from_slice(&expected_json)
                 .unwrap_or_else(|error| panic!("invalid expected JSON {expected_name}: {error}"));
-            let rel_path = source_name
-                .split_once("/rust/")
-                .map(|(_, tail)| format!("rust/{tail}"))
-                .unwrap_or(source_name);
             assert!(
                 expected["chunks"].is_array(),
                 "fixture {expected_name} has no chunks array"
             );
-            (rel_path, source, expected)
+            (format!("rust/{source_name}"), source, expected)
         })
         .collect()
 }
@@ -268,13 +221,24 @@ fn compare_fixture(rel_path: &str, source: &str, expected: &Value, mismatches: &
 
 #[test]
 fn all_canonical_rust_fixture_pieces_match_exactly() {
-    let zip_path = fixtures_zip_path();
-    let entries = read_zip_entries(&zip_path);
-    let fixtures = load_rust_fixtures(&entries);
+    let fixtures = load_rust_fixtures();
     assert_eq!(
         fixtures.len(),
         11,
-        "canonical archive must contain all 11 Rust fixtures"
+        "checked-in canonical subset must contain all 11 Rust fixtures"
+    );
+    let expected_pieces: usize = fixtures
+        .iter()
+        .map(|(_, _, expected)| {
+            expected["chunks"]
+                .as_array()
+                .expect("chunks array validated by loader")
+                .len()
+        })
+        .sum();
+    assert_eq!(
+        expected_pieces, 56,
+        "canonical Rust fixture suite has 56 expected pieces"
     );
 
     let mut mismatches = Vec::new();

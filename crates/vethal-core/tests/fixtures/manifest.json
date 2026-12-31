@@ -1,0 +1,345 @@
+{
+  "csharp/bom_crlf.cs": {
+    "bytes": 311,
+    "lines": 17,
+    "sha256": "4e6fd11beb6868186af564f824e7bedd1c3a09ca51179d3d7c504cdc9e2ee05d",
+    "line_endings": "CRLF",
+    "utf8_bom": true
+  },
+  "csharp/broken.cs": {
+    "bytes": 278,
+    "lines": 20,
+    "sha256": "dbe70791f160b0d863cbb8688c187f6a0f63a347adb2b886221603160b0a34bf",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/crlf.cs": {
+    "bytes": 309,
+    "lines": 17,
+    "sha256": "1408962474dd01d768ae5ec5e0c85a29c1158667b4b6dec46e3c146950b9eefe",
+    "line_endings": "CRLF",
+    "utf8_bom": false
+  },
+  "csharp/edges.cs": {
+    "bytes": 354,
+    "lines": 15,
+    "sha256": "996ad0650c2b3ac8f7be05daa8b872d57ab9f684114c75d6a2623a17f3d7bbd7",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/empty.cs": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "line_endings": "none",
+    "utf8_bom": false
+  },
+  "csharp/generated.g.cs": {
+    "bytes": 540,
+    "lines": 19,
+    "sha256": "9ea5c04bdc8c37c305c5ae631e963c0ca199b996adeefd0cf87f5a8bd4ccf164",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/long_function.cs": {
+    "bytes": 12992,
+    "lines": 283,
+    "sha256": "2c9e1c533ebba33b8e34cfd2b008dfccb0ed8072fbcff7368f9fd6178300efa9",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/methods.cs": {
+    "bytes": 1155,
+    "lines": 59,
+    "sha256": "8ce68a0bd1b755376a6cf8302df5ade3482f68b515cab967f8582b7567c86096",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/nested.cs": {
+    "bytes": 377,
+    "lines": 21,
+    "sha256": "e6f7dd8823ca07ade3aaaecb405036b3d4e291804657972a03cd4a770482130f",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "csharp/unicode.cs": {
+    "bytes": 309,
+    "lines": 18,
+    "sha256": "80c1573162de006f9ec2e0288e7f780af13c427f7ba6b18bf99602cfa63d93a9",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/broken.go": {
+    "bytes": 164,
+    "lines": 17,
+    "sha256": "326609c6afb446c70d96a1f610970ddd20e3e7fb7d45a4108d24b62cfc109012",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/crlf.go": {
+    "bytes": 188,
+    "lines": 13,
+    "sha256": "5eaee07e609a6c760a8f3bd295a548ee1eb748af1a31371eea13d7f29755b019",
+    "line_endings": "CRLF",
+    "utf8_bom": false
+  },
+  "go/edges.go": {
+    "bytes": 227,
+    "lines": 14,
+    "sha256": "00c099edf7ab4d522522ebed8298dbf09844c8f43bef3b0ce92cff49578875c2",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/empty.go": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "line_endings": "none",
+    "utf8_bom": false
+  },
+  "go/generated.pb.go": {
+    "bytes": 222,
+    "lines": 15,
+    "sha256": "95531bb1c6285065c4e003b9bbd02977b65292f3dcb481d37c133086e305d4aa",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/long_function.go": {
+    "bytes": 13402,
+    "lines": 281,
+    "sha256": "0440b477c696bb2dcefe7668d6ff2b7f682234ca92cd2f31e0c6b0b593e26868",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/methods.go": {
+    "bytes": 717,
+    "lines": 43,
+    "sha256": "ec7f903ddaad0d00547434e372768c0759558effc0595ccdd77ac37cf07d33ac",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/nested.go": {
+    "bytes": 293,
+    "lines": 22,
+    "sha256": "b2dec699c066f38503e7ecbe61c036aa308f7dac1d2788f6b574f9d58087ed8d",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "go/unicode.go": {
+    "bytes": 224,
+    "lines": 17,
+    "sha256": "86e043af95f67bb45d061f8e6efc94c0a657f93e609e3f5590e537634267fd15",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/broken.py": {
+    "bytes": 146,
+    "lines": 15,
+    "sha256": "391e7d4d8fe8db52fae7be42e93bde50edc06a43d6e1ac9b9fe25c2940651a08",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/crlf.py": {
+    "bytes": 189,
+    "lines": 10,
+    "sha256": "62e8fcf7160905b898672f5b0662e15f8daba2a45c0d7db248c014fd7e8d9341",
+    "line_endings": "CRLF",
+    "utf8_bom": false
+  },
+  "python/decomposed.py": {
+    "bytes": 104,
+    "lines": 7,
+    "sha256": "e4b114678c7164740dd0d59e95fb212068e09baf13a020d4736d19f6f5c8f5e6",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/edges.py": {
+    "bytes": 381,
+    "lines": 32,
+    "sha256": "d6a663baf3d32487a3d6555dc53d3bd3ad2fd9bce8a93d1834246d0a1cbd2d75",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/empty.py": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "line_endings": "none",
+    "utf8_bom": false
+  },
+  "python/generated_pb2.py": {
+    "bytes": 286,
+    "lines": 15,
+    "sha256": "7b65f8b3a86d4a98eff372a4c5f943c15ae3f4bf218d27cabdb9d699ff61a540",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/long_function.py": {
+    "bytes": 14192,
+    "lines": 279,
+    "sha256": "b755f0297459149e2a7eed7bb37223ef1659ee2aeba89814e35633c1abc528b8",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/methods.py": {
+    "bytes": 671,
+    "lines": 42,
+    "sha256": "d1dd62159a4488d2d12a55b70a00308a6c1bcaefe79e294c771fc1cd56d7b4bc",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/nested.py": {
+    "bytes": 327,
+    "lines": 18,
+    "sha256": "b09482849797659db25e4c4a083f10cdfd4d24dd2e90c7fba4bf184c3987acf9",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "python/unicode.py": {
+    "bytes": 211,
+    "lines": 14,
+    "sha256": "4d6c7ea4b2b3a63132d5e5daf299f1203a64d84697c3fefcd4f9bdbf839957a8",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/broken.rs": {
+    "bytes": 206,
+    "lines": 17,
+    "sha256": "00115e5113b4c1075754a0e82f0c603f07c3e1e53d7d52e09a5b21da4bb79055",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/crlf.rs": {
+    "bytes": 302,
+    "lines": 16,
+    "sha256": "8ea3c6525cc43b9e6af2ee7448c1c0ab952f7fe377b88bbaf076edcac18338ac",
+    "line_endings": "CRLF",
+    "utf8_bom": false
+  },
+  "rust/edges.rs": {
+    "bytes": 771,
+    "lines": 56,
+    "sha256": "9f76f981131f11d4270d937d1a118e38f50e2ff8f0e950b158a6d0e04dabc851",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/empty.rs": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "line_endings": "none",
+    "utf8_bom": false
+  },
+  "rust/generated.rs": {
+    "bytes": 297,
+    "lines": 14,
+    "sha256": "c276e9647350a91e969411d50ba16a5242e4c61b22fe2f3f10cae5449f0d8b16",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/license_header.rs": {
+    "bytes": 102,
+    "lines": 5,
+    "sha256": "672eb357fb35fa2445bc4892758dc4a9109c67bb714e75d75f1e87f53f8f68ef",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/long_function.rs": {
+    "bytes": 11805,
+    "lines": 279,
+    "sha256": "74c02947f0cc9cc3e4909ab8824b603a5e25b18e1a07117aee7730ce7da4f534",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/macro_wrapped.rs": {
+    "bytes": 772,
+    "lines": 42,
+    "sha256": "70a3c58959a7b304bcbee6102a2495adfcc8b89ca9e2037a38a5e22cf3a6a09b",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/methods.rs": {
+    "bytes": 797,
+    "lines": 42,
+    "sha256": "efb53e6828758d4b2c94e6f440a10cbb5b3fe3cceaf6520c6ec475ac995ff523",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/nested.rs": {
+    "bytes": 327,
+    "lines": 18,
+    "sha256": "f6a7c63dd3ac2e3b6c851cfa578a7b819f069471835c0fe0be82655867965579",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "rust/unicode.rs": {
+    "bytes": 282,
+    "lines": 17,
+    "sha256": "46df10104130ae994be750945d1ec697b18cb8694a51ea651771e6aaa4059bd8",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/broken.ts": {
+    "bytes": 265,
+    "lines": 16,
+    "sha256": "522575f7388bc027285583b542b6004bda71877c835cc755fb84f69eec579d32",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/crlf.ts": {
+    "bytes": 303,
+    "lines": 16,
+    "sha256": "38e58e2884e033cd89bc67e0aa7a3c440041d55e7c5280ad24dd82b0a00e6ff2",
+    "line_endings": "CRLF",
+    "utf8_bom": false
+  },
+  "typescript/edges.ts": {
+    "bytes": 7465,
+    "lines": 7,
+    "sha256": "d2d8d90b2e5f2f5c4b052470c361d49b6f3c2e0b2b2a22b37b279650677db57e",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/empty.ts": {
+    "bytes": 0,
+    "lines": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "line_endings": "none",
+    "utf8_bom": false
+  },
+  "typescript/generated.ts": {
+    "bytes": 354,
+    "lines": 15,
+    "sha256": "79847eb43bbb50afdc45fe0730a274099298e5d6fb08c2ad15f23e184f768f89",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/long_function.ts": {
+    "bytes": 14055,
+    "lines": 279,
+    "sha256": "31896b3faff24f897b246d1d932de716e971c4883f96078cdd7e08b7c1145e87",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/methods.ts": {
+    "bytes": 813,
+    "lines": 43,
+    "sha256": "59e54458df4559723d183bd4117d08a6b3154009768df9e8db85a3ee23deb013",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/nested.ts": {
+    "bytes": 410,
+    "lines": 16,
+    "sha256": "7743f79bfee8ff1ebfd373c28706e1c7f306162f54ad6095ec650908e01eec1a",
+    "line_endings": "LF",
+    "utf8_bom": false
+  },
+  "typescript/unicode.ts": {
+    "bytes": 259,
+    "lines": 15,
+    "sha256": "657b2275375452d5816a61b60afaa5b7ab308f26aeee4a6471a99d5d793c4ad1",
+    "line_endings": "LF",
+    "utf8_bom": false
+  }
+}

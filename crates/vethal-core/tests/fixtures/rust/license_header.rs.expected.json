@@ -1,0 +1,34 @@
+{
+  "file": "license_header.rs",
+  "language": "rust",
+  "case": "license header at the top of the file, directly above a definition (Q20)",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 102,
+  "lines": 5,
+  "sha256": "672eb357fb35fa2445bc4892758dc4a9109c67bb714e75d75f1e87f53f8f68ef",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": false,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "licensed",
+      "kind": "function",
+      "start_line": 3,
+      "end_line": 5,
+      "def_line": 3,
+      "note": "license comment on lines 1-2 is skipped",
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          3,
+          5
+        ]
+      },
+      "token_count": 10,
+      "raw_code": "pub fn licensed() -> u32 {\n    1\n}"
+    }
+  ]
+}

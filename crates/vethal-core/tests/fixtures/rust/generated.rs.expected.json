@@ -1,0 +1,90 @@
+{
+  "file": "generated.rs",
+  "language": "rust",
+  "case": "generated code (prost @generated header)",
+  "schema": "v3 (answers to Q1-Q20, 2026-12-26)",
+  "line_numbering": "1-based, inclusive",
+  "bytes": 297,
+  "lines": 14,
+  "sha256": "c276e9647350a91e969411d50ba16a5242e4c61b22fe2f3f10cae5449f0d8b16",
+  "line_endings": "LF",
+  "utf8_bom": false,
+  "generated": true,
+  "open": [],
+  "chunks": [
+    {
+      "symbol": "HelloRequest",
+      "kind": "struct",
+      "start_line": 2,
+      "end_line": 5,
+      "def_line": 3,
+      "note": "line 1 is a generated-code marker, so it is skipped and the chunk starts at the attribute (Q20)",
+      "open": [],
+      "check": {
+        "node": "struct_item",
+        "lines": [
+          3,
+          5
+        ]
+      },
+      "generated": true,
+      "token_count": 22,
+      "raw_code": "#[derive(Clone, PartialEq)]\npub struct HelloRequest {\n    pub name: String,\n}"
+    },
+    {
+      "symbol": "HelloReply",
+      "kind": "struct",
+      "start_line": 6,
+      "end_line": 9,
+      "def_line": 7,
+      "open": [],
+      "check": {
+        "node": "struct_item",
+        "lines": [
+          7,
+          9
+        ]
+      },
+      "generated": true,
+      "token_count": 23,
+      "raw_code": "#[derive(Clone, PartialEq)]\npub struct HelloReply {\n    pub message: String,\n}"
+    },
+    {
+      "symbol": "HelloRequest",
+      "kind": "impl",
+      "start_line": 10,
+      "end_line": 14,
+      "def_line": 10,
+      "open": [],
+      "check": {
+        "node": "impl_item",
+        "lines": [
+          10,
+          14
+        ]
+      },
+      "generated": true,
+      "elided": true,
+      "token_count": 20,
+      "raw_code": "impl HelloRequest {\n    pub fn encoded_len(&self) -> usize { ... }\n}"
+    },
+    {
+      "symbol": "HelloRequest::encoded_len",
+      "kind": "method",
+      "start_line": 11,
+      "end_line": 13,
+      "def_line": 11,
+      "open": [],
+      "check": {
+        "node": "function_item",
+        "lines": [
+          11,
+          13
+        ]
+      },
+      "generated": true,
+      "token_count": 22,
+      "raw_code": "    pub fn encoded_len(&self) -> usize {\n        self.name.len() + 2\n    }"
+    }
+  ]
+}
