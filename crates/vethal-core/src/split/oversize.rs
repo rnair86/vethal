@@ -54,12 +54,14 @@ fn split_parts(lines: &[&str]) -> Vec<PartSpan> {
     let mut start = 0usize;
     loop {
         if lines[start].len() > MAX_PIECE_BYTES {
-            for (chunk_start, chunk_end) in utf8_chunks(lines[start], MAX_PIECE_BYTES) {
-                parts.push(PartSpan {
-                    start_index: start,
-                    end_index: start,
-                    code: lines[start][chunk_start..chunk_end].to_string(),
-                });
+            if !lines[start].trim().is_empty() {
+                for (chunk_start, chunk_end) in utf8_chunks(lines[start], MAX_PIECE_BYTES) {
+                    parts.push(PartSpan {
+                        start_index: start,
+                        end_index: start,
+                        code: lines[start][chunk_start..chunk_end].to_string(),
+                    });
+                }
             }
             if start == last_index {
                 break;
@@ -79,11 +81,13 @@ fn split_parts(lines: &[&str]) -> Vec<PartSpan> {
             end += 1;
             bytes = candidate;
         }
-        parts.push(PartSpan {
-            start_index: start,
-            end_index: end,
-            code: lines[start..=end].join("\n"),
-        });
+        if !lines[start..=end].iter().all(|line| line.trim().is_empty()) {
+            parts.push(PartSpan {
+                start_index: start,
+                end_index: end,
+                code: lines[start..=end].join("\n"),
+            });
+        }
         if end == last_index {
             break;
         }
@@ -410,6 +414,27 @@ mod tests {
         assert_eq!(parts[1].code, lines[60..80].join("\n"));
         assert!(parts[1].code.ends_with('\n'));
         assert_eq!(parts[1].info.end_line, 84);
+        assert_all_parts_within_limits(&parts);
+    }
+
+    #[test]
+    fn omits_blank_span_after_oversized_line() {
+        let code = format!("{}\n", "x".repeat(8_000));
+        let original = make_piece(1, &code);
+        let parts = split_oversize(original, Some(Language::Rust));
+
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].info.start_line, 1);
+        assert_eq!(parts[0].info.end_line, 1);
+        assert_eq!(parts[1].info.start_line, 1);
+        assert_eq!(parts[1].info.end_line, 1);
+        assert_eq!(parts[0].info.part, Some(1));
+        assert_eq!(parts[0].info.part_count, Some(2));
+        assert_eq!(parts[1].info.part, Some(2));
+        assert_eq!(parts[1].info.part_count, Some(2));
+        assert_eq!(parts[0].code.len(), 7_000);
+        assert_eq!(parts[1].code.len(), 1_000);
+        assert!(parts.iter().all(|part| !part.code.trim().is_empty()));
         assert_all_parts_within_limits(&parts);
     }
 

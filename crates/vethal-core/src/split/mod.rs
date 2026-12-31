@@ -51,20 +51,27 @@ pub struct SplitOutput {
 ///
 /// Strips a leading UTF-8 BOM and normalizes `\r\n` and `\r` to `\n`. Fallback
 /// 80-line/15-line-overlap windows are emitted until structural Rust parsing
-/// lands, and oversized Pieces are split into numbered parts. Empty and
-/// whitespace-only files return no Pieces.
+/// lands, and oversized Pieces are split into numbered parts. Duplicate or
+/// contained parts from adjacent overlapping windows are removed, then each
+/// window's surviving parts are renumbered `1..=m` with `part_count = m`.
+/// Empty and whitespace-only files return no Pieces.
 pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
     let language = Language::from_path(rel_path);
     let normalized = normalize::normalize_source(source);
     let line_index = normalize::LineIndex::new(&normalized);
     let lines = line_index.lines(&normalized);
-    let mut pieces = Vec::new();
-    let mut pending: Vec<PieceInput> = Vec::new();
+
+    let mut kept_by_window: Vec<Vec<PieceInput>> = Vec::new();
+    let mut window_was_split: Vec<bool> = Vec::new();
     let mut seen_in_earlier_windows = HashSet::new();
+    let mut previous_window: Option<usize> = None;
+
     for window_piece in window::split_windows(rel_path, &lines, 1, language) {
+        let window_parts = oversize::split_oversize(window_piece, language);
+        let was_split = window_parts.iter().any(|piece| piece.info.part.is_some());
         let mut current = Vec::new();
         let mut window_keys = Vec::new();
-        for piece in oversize::split_oversize(window_piece, language) {
+        for piece in window_parts {
             let key = (
                 piece.info.start_line,
                 piece.info.end_line,
@@ -77,17 +84,38 @@ pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
             current.push(piece);
         }
 
-        current.retain(|piece| {
-            !pending
-                .iter()
-                .any(|earlier| strictly_contains(earlier, piece))
-        });
-        pending.retain(|piece| !current.iter().any(|later| strictly_contains(later, piece)));
-        pieces.append(&mut pending);
-        pending = current;
+        if let Some(previous_index) = previous_window {
+            current.retain(|piece| {
+                !kept_by_window[previous_index]
+                    .iter()
+                    .any(|earlier| strictly_contains(earlier, piece))
+            });
+            kept_by_window[previous_index]
+                .retain(|piece| !current.iter().any(|later| strictly_contains(later, piece)));
+        }
         seen_in_earlier_windows.extend(window_keys);
+        window_was_split.push(was_split);
+        kept_by_window.push(current);
+        previous_window = Some(kept_by_window.len() - 1);
     }
-    pieces.append(&mut pending);
+
+    let mut pieces = Vec::new();
+    for (window_parts, was_split) in kept_by_window.into_iter().zip(window_was_split) {
+        if window_parts.is_empty() {
+            continue;
+        }
+        if was_split {
+            let part_count = u32::try_from(window_parts.len()).expect("part count fits u32");
+            for (index, mut piece) in window_parts.into_iter().enumerate() {
+                let part_number = u32::try_from(index + 1).expect("part number fits u32");
+                piece.info.part = Some(part_number);
+                piece.info.part_count = Some(part_count);
+                pieces.push(piece);
+            }
+        } else {
+            pieces.extend(window_parts);
+        }
+    }
     SplitOutput { language, pieces }
 }
 
@@ -244,6 +272,77 @@ mod tests {
                 .map(|piece| piece.code.len())
                 .collect::<Vec<_>>(),
             vec![7_000, 7_000, 6_000]
+        );
+    }
+
+    #[test]
+    fn split_file_renumbers_surviving_parts_after_overlap_removal() {
+        let mut lines: Vec<String> = (0..100).map(|index| format!("line {index}")).collect();
+        lines[9] = "x".repeat(8_000);
+        lines[69] = "y".repeat(8_000);
+        let source = lines.join("\n");
+        let output = split_file("big.txt", &source);
+
+        let ranges: Vec<(u32, u32)> = output
+            .pieces
+            .iter()
+            .map(|piece| (piece.info.start_line, piece.info.end_line))
+            .collect();
+        assert_eq!(
+            ranges,
+            vec![
+                (1, 9),
+                (10, 10),
+                (10, 10),
+                (11, 69),
+                (70, 70),
+                (70, 70),
+                (71, 100),
+            ]
+        );
+        let part_info: Vec<(Option<u32>, Option<u32>)> = output
+            .pieces
+            .iter()
+            .map(|piece| (piece.info.part, piece.info.part_count))
+            .collect();
+        assert_eq!(
+            part_info,
+            vec![
+                (Some(1), Some(6)),
+                (Some(2), Some(6)),
+                (Some(3), Some(6)),
+                (Some(4), Some(6)),
+                (Some(5), Some(6)),
+                (Some(6), Some(6)),
+                (Some(1), Some(1)),
+            ]
+        );
+        assert_eq!(output.pieces[1].code.len(), 7_000);
+        assert_eq!(output.pieces[2].code.len(), 1_000);
+        assert_eq!(output.pieces[4].code.len(), 7_000);
+        assert_eq!(output.pieces[5].code.len(), 1_000);
+    }
+
+    #[test]
+    fn split_file_renumbers_single_surviving_part_from_split_windows() {
+        let lines: Vec<String> = (0..160).map(|_| "x".repeat(90)).collect();
+        let source = lines.join("\n");
+        let output = split_file("big.txt", &source);
+
+        let ranges: Vec<(u32, u32)> = output
+            .pieces
+            .iter()
+            .map(|piece| (piece.info.start_line, piece.info.end_line))
+            .collect();
+        assert_eq!(ranges, vec![(1, 76), (66, 141), (131, 160)]);
+        let part_info: Vec<(Option<u32>, Option<u32>)> = output
+            .pieces
+            .iter()
+            .map(|piece| (piece.info.part, piece.info.part_count))
+            .collect();
+        assert_eq!(
+            part_info,
+            vec![(Some(1), Some(1)), (Some(1), Some(1)), (None, None),]
         );
     }
 }
