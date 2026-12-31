@@ -28,8 +28,8 @@ pub trait IndexStore: Send + Sync {
 
     /// Exact full names, then exact short names, then partial names (ranked).
     ///
-    /// Within each tier, matches are ordered by relative path and start line,
-    /// with deterministic metadata tie-breakers.
+    /// Within each tier, better matches come first; tied matches are ordered by
+    /// relative path and start line.
     fn find_name(
         &self,
         name: &str,

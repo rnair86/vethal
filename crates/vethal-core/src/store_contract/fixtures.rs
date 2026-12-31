@@ -225,18 +225,22 @@ pub(super) fn fixture_infos(rel: &str, generation: u64, shape: FixtureShape) -> 
         .collect()
 }
 
+pub(super) fn expected_pieces(pieces: &[PieceInput]) -> Vec<Piece> {
+    pieces
+        .iter()
+        .map(|piece| Piece {
+            info: piece.info.clone(),
+            code: piece.code.clone(),
+        })
+        .collect()
+}
+
 pub(super) fn fixture_expected_pieces(
     rel: &str,
     generation: u64,
     shape: FixtureShape,
 ) -> Vec<Piece> {
-    fixture_pieces(rel, generation, shape)
-        .into_iter()
-        .map(|piece| Piece {
-            info: piece.info,
-            code: piece.code,
-        })
-        .collect()
+    expected_pieces(&fixture_pieces(rel, generation, shape))
 }
 
 pub(super) fn generation_from_symbol(info: &PieceInfo) -> Result<u64, String> {

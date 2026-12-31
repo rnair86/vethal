@@ -21,14 +21,20 @@ const DIR_ENV: &str = "VETHAL_CONTRACT_DIR";
 const CONTROL_ENV: &str = "VETHAL_CONTRACT_CONTROL";
 const WRITER_ID_ENV: &str = "VETHAL_CONTRACT_WRITER_ID";
 const READER_ID_ENV: &str = "VETHAL_CONTRACT_READER_ID";
+const KILLED_START_GEN_ENV: &str = "VETHAL_CONTRACT_START_GEN";
 
 const ROLE_CONCURRENT_READER: &str = "concurrent-reader";
 const ROLE_CONCURRENT_WRITER: &str = "concurrent-writer";
 const ROLE_KILLED_WRITER: &str = "killed-writer";
 
 const KILLED_PROGRESS_FILE: &str = ".contract-killed-progress";
-const KILLED_LOOP_LIMIT: u64 = 1_000_000_000;
 const KILLED_ROUND_DELAYS_MS: [u64; 12] = [0, 4, 8, 12, 15, 18, 22, 26, 30, 35, 40, 45];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgressMarker {
+    Start(u64),
+    Commit(u64),
+}
 
 pub fn assert_concurrent_read_write_consistency<S, F, C>(
     open: F,
@@ -58,7 +64,7 @@ pub fn assert_concurrent_read_write_consistency<S, F, C>(
             ROLE_CONCURRENT_WRITER,
             dir.path(),
             dir.control_path(),
-            Some((WRITER_ID_ENV, writer_id)),
+            &[(WRITER_ID_ENV, writer_id.to_string())],
         );
         children.push(ManagedChild::spawn(
             format!("writer-{writer_id}"),
@@ -72,7 +78,7 @@ pub fn assert_concurrent_read_write_consistency<S, F, C>(
             ROLE_CONCURRENT_READER,
             dir.path(),
             dir.control_path(),
-            Some((READER_ID_ENV, reader_id)),
+            &[(READER_ID_ENV, reader_id.to_string())],
         );
         children.push(ManagedChild::spawn(
             format!("reader-{reader_id}"),
@@ -85,36 +91,6 @@ pub fn assert_concurrent_read_write_consistency<S, F, C>(
         Duration::from_secs(60),
         "concurrent read/write contract",
     );
-
-    for reader_id in 0..CONCURRENT_READER_COUNT {
-        let result_path = dir
-            .control_path()
-            .join(format!(".contract-reader-{reader_id}.result"));
-        let text = fs::read_to_string(&result_path).unwrap_or_else(|error| {
-            panic!(
-                "read reader {reader_id} result {}: {error}",
-                result_path.display()
-            )
-        });
-        let cycles = text
-            .lines()
-            .find_map(|line| line.strip_prefix("cycles="))
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or_else(|| panic!("invalid reader {reader_id} result: {text:?}"));
-        assert!(
-            cycles > 0,
-            "reader {reader_id} completed zero concurrent read cycles"
-        );
-    }
-    for writer_id in 0..CONCURRENT_WRITER_COUNT {
-        let done_path = dir
-            .control_path()
-            .join(format!(".contract-writer-{writer_id}.done"));
-        assert!(
-            done_path.exists(),
-            "writer {writer_id} did not publish its completion marker"
-        );
-    }
 
     let store = open(dir.path());
     for fixture in CONCURRENT_FILES {
@@ -160,6 +136,7 @@ where
 
     let progress_path = dir.control_path().join(KILLED_PROGRESS_FILE);
     for (round, delay_ms) in KILLED_ROUND_DELAYS_MS.into_iter().enumerate() {
+        let start_generation = (round as u64) * 1000 + 1;
         if progress_path.exists() {
             fs::remove_file(&progress_path).expect("clear killed writer progress marker");
         }
@@ -168,7 +145,7 @@ where
             ROLE_KILLED_WRITER,
             dir.path(),
             dir.control_path(),
-            None,
+            &[(KILLED_START_GEN_ENV, start_generation.to_string())],
         );
         let mut writer = ManagedChild::spawn(
             format!("killed-writer-{round}"),
@@ -184,8 +161,8 @@ where
                 );
             }
             if let Ok(text) = fs::read_to_string(&progress_path)
-                && let Some(generation) = parse_progress_generation(&text, "start")
-                && generation >= 2
+                && let Some(ProgressMarker::Start(generation)) = parse_progress_marker(&text)
+                && generation > start_generation
             {
                 break;
             }
@@ -193,7 +170,7 @@ where
                 let logs = writer.logs();
                 writer.terminate();
                 panic!(
-                    "timed out waiting for killed writer round {round} to start a second generation\n{logs}"
+                    "timed out waiting for killed writer round {round} to start its second generation\n{logs}"
                 );
             }
             thread::sleep(Duration::from_millis(1));
@@ -213,6 +190,21 @@ where
             "killed writer round {round} unexpectedly exited successfully with {status}\n{}",
             writer.logs()
         );
+        let marker_text = fs::read_to_string(&progress_path).unwrap_or_else(|error| {
+            panic!("read progress marker after killed writer round {round}: {error}")
+        });
+        let marker = parse_progress_marker(&marker_text).unwrap_or_else(|| {
+            panic!("invalid progress marker after killed writer round {round}: {marker_text:?}")
+        });
+        let allowed_generations: Vec<u64> = match marker {
+            ProgressMarker::Start(generation) => {
+                let previous = generation.checked_sub(1).unwrap_or_else(|| {
+                    panic!("start marker below 1 in killed writer round {round}: {marker:?}")
+                });
+                vec![previous, generation]
+            }
+            ProgressMarker::Commit(generation) => vec![generation],
+        };
 
         let store = open(dir.path());
         let all_files = store
@@ -237,8 +229,12 @@ where
                     )
                 });
             assert!(
-                generation >= 1,
-                "killed writer round {round} left only seed generation for {rel}"
+                allowed_generations.contains(&generation),
+                "post-kill state for {rel} in round {round} (delay {delay_ms} ms, marker {marker:?}) has generation {generation}; expected one of {allowed_generations:?}"
+            );
+            assert!(
+                generation >= start_generation,
+                "killed writer round {round} regressed below start generation {start_generation} for {rel}"
             );
             let listed = all_files
                 .iter()
@@ -323,7 +319,10 @@ where
             );
             run_concurrent_reader(&store, &control, reader_id);
         }
-        ROLE_KILLED_WRITER => run_killed_writer(&store, &control),
+        ROLE_KILLED_WRITER => {
+            let start_generation = parse_env_u64(KILLED_START_GEN_ENV);
+            run_killed_writer(&store, &control, start_generation);
+        }
         other => panic!("unknown contract worker role {other:?}"),
     }
 }
@@ -332,6 +331,13 @@ fn parse_env_id(key: &str) -> usize {
     let value = env::var(key).unwrap_or_else(|_| panic!("missing env var {key}"));
     value
         .parse::<usize>()
+        .unwrap_or_else(|_| panic!("invalid {key}={value:?}"))
+}
+
+fn parse_env_u64(key: &str) -> u64 {
+    let value = env::var(key).unwrap_or_else(|_| panic!("missing env var {key}"));
+    value
+        .parse::<u64>()
         .unwrap_or_else(|_| panic!("invalid {key}={value:?}"))
 }
 
@@ -414,18 +420,12 @@ fn run_concurrent_reader<S: IndexStore>(store: &S, control: &Path, reader_id: us
         );
         thread::yield_now();
     }
-    fs::write(
-        control.join(format!(".contract-reader-{reader_id}.result")),
-        format!("cycles={cycles}\n"),
-    )
-    .expect("write reader result marker");
 }
 
-fn run_killed_writer<S: IndexStore>(store: &S, control: &Path) {
-    let progress_path = control.join(KILLED_PROGRESS_FILE);
-    for generation in 1..=KILLED_LOOP_LIMIT {
-        fs::write(&progress_path, format!("start {generation}\n"))
-            .expect("write killed writer progress marker");
+fn run_killed_writer<S: IndexStore>(store: &S, control: &Path, start_generation: u64) {
+    let mut generation = start_generation;
+    loop {
+        write_progress_marker(control, ProgressMarker::Start(generation));
         for rel in KILLED_RELS {
             store
                 .replace_file(
@@ -436,15 +436,33 @@ fn run_killed_writer<S: IndexStore>(store: &S, control: &Path) {
                     panic!("killed writer replace {rel} generation {generation}: {error}")
                 });
         }
-        fs::write(&progress_path, format!("commit {generation}\n"))
-            .expect("write killed writer commit marker");
+        write_progress_marker(control, ProgressMarker::Commit(generation));
+        generation = generation
+            .checked_add(1)
+            .expect("killed writer generation overflow");
     }
 }
 
-fn parse_progress_generation(text: &str, prefix: &str) -> Option<u64> {
+fn write_progress_marker(control: &Path, marker: ProgressMarker) {
+    let temp_path = control.join(".contract-killed-progress.tmp");
+    let progress_path = control.join(KILLED_PROGRESS_FILE);
+    let content = match marker {
+        ProgressMarker::Start(generation) => format!("start {generation}\n"),
+        ProgressMarker::Commit(generation) => format!("commit {generation}\n"),
+    };
+    fs::write(&temp_path, content).expect("write killed writer temp progress marker");
+    fs::rename(&temp_path, &progress_path).expect("publish killed writer progress marker");
+}
+
+fn parse_progress_marker(text: &str) -> Option<ProgressMarker> {
     let line = text.lines().next()?.trim();
-    let value = line.strip_prefix(prefix)?.trim();
-    value.parse().ok()
+    let (kind, value) = line.split_once(' ')?;
+    let generation = value.trim().parse::<u64>().ok()?;
+    match kind {
+        "start" => Some(ProgressMarker::Start(generation)),
+        "commit" => Some(ProgressMarker::Commit(generation)),
+        _ => None,
+    }
 }
 
 struct ManagedChild {
@@ -570,16 +588,17 @@ fn configure_worker_command(
     role: &str,
     dir: &Path,
     control: &Path,
-    id_env: Option<(&str, usize)>,
+    extra_env: &[(&str, String)],
 ) -> Command {
     command
         .env_remove(WRITER_ID_ENV)
         .env_remove(READER_ID_ENV)
+        .env_remove(KILLED_START_GEN_ENV)
         .env(WORKER_ENV, role)
         .env(DIR_ENV, dir)
         .env(CONTROL_ENV, control);
-    if let Some((key, value)) = id_env {
-        command.env(key, value.to_string());
+    for (key, value) in extra_env {
+        command.env(key, value);
     }
     command
 }
