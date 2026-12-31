@@ -1,0 +1,26 @@
+REVISION: 1037c2f46ecec7dd41918abbce95930fe45b0f45
+MUTATION: temporarily make SqliteIndexStore::replace_file ignore src/killed_* saves after generation 1 (sha256-0/sha256-1) while returning Ok
+COMMAND: cargo test -p vethal-sqlite --test contract killed_writer_crash_safety -- --exact
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-7-contract\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.29s
+     Running tests\contract.rs (target\debug\build\vethal-sqlite/447ce07c6156e3b3\out\contract-447ce07c6156e3b3.exe)
+
+running 1 test
+test killed_writer_crash_safety ... FAILED
+
+failures:
+
+---- killed_writer_crash_safety stdout ----
+
+thread 'killed_writer_crash_safety' (205216) panicked at crates\vethal-core\src\store_contract\processes.rs:231:13:
+post-kill state for src/killed_a.rs in round 1 (delay 4 ms, marker Start(1003)) has generation 1; expected one of [1002, 1003]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    killed_writer_crash_safety
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test contract`
+EXIT: 101

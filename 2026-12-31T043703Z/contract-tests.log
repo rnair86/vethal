@@ -1,0 +1,13 @@
+REVISION: 1037c2f46ecec7dd41918abbce95930fe45b0f45
+COMMAND: cargo test -p vethal-sqlite --test contract -- --nocapture
+
+running 5 tests
+test contract_child_worker_entry ... ok
+test delete_and_rebuild_equivalence ... ok
+test concurrent_read_write_consistency ... ok
+test atomic_replace_and_remove ... ok
+test killed_writer_crash_safety ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s
+
+EXIT: 0

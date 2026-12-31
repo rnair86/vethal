@@ -1,0 +1,16 @@
+REVISION: 1037c2f46ecec7dd41918abbce95930fe45b0f45
+COMMAND: cargo tree -p vethal-core --features contract-tests
+vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-7-contract\crates\vethal-core)
+Γö£ΓöÇΓöÇ sha2 v0.11.3
+Γöé   Γö£ΓöÇΓöÇ cfg-if v1.0.5
+Γöé   Γö£ΓöÇΓöÇ cpufeatures v0.3.2
+Γöé   ΓööΓöÇΓöÇ digest v0.11.3
+Γöé       Γö£ΓöÇΓöÇ block-buffer v0.12.3
+Γöé       Γöé   ΓööΓöÇΓöÇ hybrid-array v0.4.16
+Γöé       Γöé       ΓööΓöÇΓöÇ typenum v1.20.1
+Γöé       Γö£ΓöÇΓöÇ const-oid v0.10.3
+Γöé       ΓööΓöÇΓöÇ crypto-common v0.2.2
+Γöé           ΓööΓöÇΓöÇ hybrid-array v0.4.16 (*)
+ΓööΓöÇΓöÇ unicode-normalization v0.1.26
+    ΓööΓöÇΓöÇ tinyvec v1.13.3
+EXIT: 0

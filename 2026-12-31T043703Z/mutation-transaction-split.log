@@ -1,0 +1,114 @@
+REVISION: 1037c2f46ecec7dd41918abbce95930fe45b0f45
+MUTATION: temporarily split SqliteIndexStore::replace_file into two committed transactions (delete old pieces, commit, insert new pieces, commit)
+COMMAND: cargo test -p vethal-sqlite --test contract -- --nocapture
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-7-contract\crates\vethal-sqlite)
+warning: multiple fields are never read
+   --> crates\vethal-sqlite\src\store.rs:164:5
+    |
+162 | struct StoredPiece {
+    |        ----------- fields in this struct
+163 |     chunk_id: i64,
+164 |     symbol_name: Option<String>,
+    |     ^^^^^^^^^^^
+165 |     symbol_tail: Option<String>,
+    |     ^^^^^^^^^^^
+166 |     trait_name: Option<String>,
+    |     ^^^^^^^^^^
+167 |     chunk_kind: String,
+    |     ^^^^^^^^^^
+168 |     start_line: u32,
+    |     ^^^^^^^^^^
+169 |     end_line: u32,
+    |     ^^^^^^^^
+170 |     def_line: Option<u32>,
+    |     ^^^^^^^^
+171 |     part: Option<u32>,
+    |     ^^^^
+172 |     part_count: Option<u32>,
+    |     ^^^^^^^^^^
+173 |     token_count: u32,
+    |     ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `metadata_matches` is never used
+   --> crates\vethal-sqlite\src\store.rs:178:8
+    |
+177 | impl StoredPiece {
+    | ---------------- method in this implementation
+178 |     fn metadata_matches(&self, info: &PieceInfo) -> bool {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `match_changed_pieces` is never used
+   --> crates\vethal-sqlite\src\store.rs:272:4
+    |
+272 | fn match_changed_pieces(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_piece_metadata` is never used
+   --> crates\vethal-sqlite\src\store.rs:295:4
+    |
+295 | fn update_piece_metadata(
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `vethal-sqlite` (lib) generated 4 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.91s
+     Running tests\contract.rs (target\debug\build\vethal-sqlite/447ce07c6156e3b3\out\contract-447ce07c6156e3b3.exe)
+
+running 5 tests
+test contract_child_worker_entry ... ok
+
+thread 'concurrent_read_write_consistency' (208488) panicked at crates\vethal-core\src\store_contract\processes.rs:563:13:
+concurrent read/write contract: child process failed:
+reader-1 exited with exit code: 101
+stdout:
+
+running 1 test
+test contract_child_worker_entry ... FAILED
+
+failures:
+
+failures:
+    contract_child_worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
+
+
+stderr:
+
+thread 'contract_child_worker_entry' (202068) panicked at crates\vethal-core\src\store_contract\processes.rs:405:37:
+reader 1 cycle 1 src/conc_a.rs: words observed missing data while process was running
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test concurrent_read_write_consistency ... FAILED
+test delete_and_rebuild_equivalence ... ok
+
+thread '<unnamed>' (202416) panicked at crates\vethal-core\src\store_contract\atomic.rs:370:49:
+atomic replace reader 2 cycle 0: outline observed absent state during atomic replace
+
+thread 'atomic_replace_and_remove' (210476) panicked at crates\vethal-core\src\store_contract\atomic.rs:405:13:
+atomic replace reader stopped unexpectedly while writer was active
+
+thread '<unnamed>' (49600) panicked at crates\vethal-core\src\store_contract\atomic.rs:370:49:
+atomic replace reader 1 cycle 0: outline observed absent state during atomic replace
+
+thread '<unnamed>' (194032) panicked at crates\vethal-core\src\store_contract\atomic.rs:370:49:
+atomic replace reader 0 cycle 0: outline observed absent state during atomic replace
+test atomic_replace_and_remove ... FAILED
+
+thread 'killed_writer_crash_safety' (78424) panicked at crates\vethal-core\src\store_contract\processes.rs:227:21:
+post-kill state for src/killed_a.rs in round 2 (delay 8 ms): store is not at a stable complete generation for src/killed_a.rs: CycleObservation { file: Some(2002), outline: None, words: None, name: None }
+test killed_writer_crash_safety ... FAILED
+
+failures:
+
+failures:
+    atomic_replace_and_remove
+    concurrent_read_write_consistency
+    killed_writer_crash_safety
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test contract`
+EXIT: 101

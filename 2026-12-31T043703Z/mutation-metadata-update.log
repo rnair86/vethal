@@ -1,0 +1,28 @@
+REVISION: 1037c2f46ecec7dd41918abbce95930fe45b0f45
+MUTATION: temporarily disable update_piece_metadata for reused pieces in SqliteIndexStore::replace_file
+COMMAND: cargo test -p vethal-sqlite --test contract atomic_replace_and_remove -- --exact
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-7-contract\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.97s
+     Running tests\contract.rs (target\debug\build\vethal-sqlite/447ce07c6156e3b3\out\contract-447ce07c6156e3b3.exe)
+
+running 1 test
+test atomic_replace_and_remove ... FAILED
+
+failures:
+
+---- atomic_replace_and_remove stdout ----
+
+thread 'atomic_replace_and_remove' (197740) panicked at crates\vethal-core\src\store_contract\atomic.rs:267:5:
+assertion `left == right` failed: outline must reflect line shifts of unchanged pieces
+  left: [PieceInfo { rel_path: "src/changed.rs", symbol_name: Some("Changed::alpha"), symbol_tail: Some("alpha"), trait_name: None, chunk_kind: "function", start_line: 1, end_line: 4, def_line: Some(1), part: None, part_count: None, token_count: 14 }, PieceInfo { rel_path: "src/changed.rs", symbol_name: Some("Changed::beta"), symbol_tail: Some("beta"), trait_name: None, chunk_kind: "function", start_line: 5, end_line: 7, def_line: Some(5), part: None, part_count: None, token_count: 10 }]
+ right: [PieceInfo { rel_path: "src/changed.rs", symbol_name: Some("Changed::alpha"), symbol_tail: Some("alpha"), trait_name: None, chunk_kind: "function", start_line: 1, end_line: 4, def_line: Some(1), part: None, part_count: None, token_count: 14 }, PieceInfo { rel_path: "src/changed.rs", symbol_name: Some("Changed::beta"), symbol_tail: Some("beta"), trait_name: None, chunk_kind: "function", start_line: 8, end_line: 10, def_line: Some(8), part: None, part_count: None, token_count: 10 }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    atomic_replace_and_remove
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test contract`
+EXIT: 101
