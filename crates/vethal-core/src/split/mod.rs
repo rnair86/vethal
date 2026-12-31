@@ -66,16 +66,29 @@ pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
     if language == Some(Language::Rust) {
         return SplitOutput {
             language,
-            pieces: rust::split_rust(rel_path, &normalized, &lines),
+            pieces: rust::split_rust(rel_path, &normalized, &lines, line_index.line_starts()),
         };
     }
 
+    let window_pieces = window::split_windows(rel_path, &lines, 1, language);
+    SplitOutput {
+        language,
+        pieces: assemble_window_pieces(window_pieces, language),
+    }
+}
+
+/// Oversizes and de-duplicates overlapping fallback-window Pieces, then
+/// renumbers surviving parts per window.
+pub(crate) fn assemble_window_pieces(
+    window_pieces: Vec<PieceInput>,
+    language: Option<Language>,
+) -> Vec<PieceInput> {
     let mut kept_by_window: Vec<Vec<PieceInput>> = Vec::new();
     let mut window_was_split: Vec<bool> = Vec::new();
     let mut seen_in_earlier_windows = HashSet::new();
     let mut previous_window: Option<usize> = None;
 
-    for window_piece in window::split_windows(rel_path, &lines, 1, language) {
+    for window_piece in window_pieces {
         let window_parts = oversize::split_oversize(window_piece, language);
         let was_split = window_parts.iter().any(|piece| piece.info.part.is_some());
         let mut current = Vec::new();
@@ -125,7 +138,7 @@ pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
             pieces.extend(window_parts);
         }
     }
-    SplitOutput { language, pieces }
+    pieces
 }
 
 fn strictly_contains(outer: &PieceInput, inner: &PieceInput) -> bool {

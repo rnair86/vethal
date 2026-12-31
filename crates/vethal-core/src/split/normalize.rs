@@ -74,6 +74,11 @@ impl LineIndex {
         self.starts.len()
     }
 
+    /// Byte offset of the start of each line in normalized text.
+    pub(crate) fn line_starts(&self) -> &[usize] {
+        &self.starts
+    }
+
     /// Returns the text of one 1-based line, without its trailing newline.
     pub(crate) fn line_slice<'a>(&self, text: &'a str, line_1based: usize) -> Option<&'a str> {
         let index = line_1based.checked_sub(1)?;
