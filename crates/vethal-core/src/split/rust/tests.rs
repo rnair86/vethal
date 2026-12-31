@@ -1060,6 +1060,21 @@ pub fn build() -> u32 {
 }
 
 #[test]
+fn split_file_attaches_a_long_leading_comment_sequence_linearly() {
+    let comments = "/*x*/ ".repeat(1_000);
+    let source = format!("{comments}\npub fn build() {{}}\n");
+    let output = split_file("src/long_comments.rs", &source);
+    assert_eq!(output.pieces.len(), 1);
+    let piece = &output.pieces[0];
+    assert_eq!(piece.info.symbol_name.as_deref(), Some("build"));
+    assert_eq!(piece.info.start_line, 1);
+    assert_eq!(piece.info.end_line, 2);
+    assert_eq!(piece.info.def_line, Some(2));
+    assert_eq!(piece.info.part, None);
+    assert_eq!(piece.code, source.trim_end());
+}
+
+#[test]
 fn split_file_does_not_attach_trailing_comments_to_the_next_definition() {
     for second_line_comment in [false, true] {
         let trailing = if second_line_comment {

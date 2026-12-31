@@ -188,40 +188,6 @@ impl<'a> RustSplitter<'a> {
         }
     }
 
-    fn only_trivia_before(&self, comment: Node<'_>, line_start: usize) -> bool {
-        let mut covered_until = comment.start_byte();
-        let mut sibling = comment.prev_named_sibling();
-        while let Some(previous) = sibling {
-            if previous.end_byte() > comment.start_byte() {
-                break;
-            }
-            if !self.source[previous.end_byte()..covered_until]
-                .chars()
-                .all(char::is_whitespace)
-            {
-                break;
-            }
-            if !matches!(
-                previous.kind(),
-                "attribute_item" | "line_comment" | "block_comment"
-            ) {
-                break;
-            }
-            if matches!(previous.kind(), "line_comment" | "block_comment") {
-                let text = self.node_text(previous).trim_start();
-                if text.starts_with("//!") || text.starts_with("/*!") {
-                    break;
-                }
-            }
-            if previous.start_byte() <= line_start {
-                return true;
-            }
-            covered_until = previous.start_byte();
-            sibling = previous.prev_named_sibling();
-        }
-        self.source[line_start..covered_until].trim().is_empty()
-    }
-
     fn attached_trivia<'t>(&self, node: Node<'t>) -> Vec<Node<'t>> {
         let mut attached = Vec::new();
         let mut cursor = node;
@@ -235,13 +201,6 @@ impl<'a> RustSplitter<'a> {
             if matches!(prev.kind(), "line_comment" | "block_comment") {
                 let text = self.node_text(prev).trim_start();
                 if text.starts_with("//!") || text.starts_with("/*!") {
-                    break;
-                }
-                let start_row = prev.start_position().row;
-                let line_start = self.line_starts[start_row];
-                if !self.source[line_start..prev.start_byte()].trim().is_empty()
-                    && !self.only_trivia_before(prev, line_start)
-                {
                     break;
                 }
             }
@@ -269,6 +228,18 @@ impl<'a> RustSplitter<'a> {
             }
             attached.push(prev);
             cursor = prev;
+        }
+        if let Some(&earliest) = attached.last()
+            && matches!(earliest.kind(), "line_comment" | "block_comment")
+        {
+            let start_row = earliest.start_position().row;
+            let line_start = self.line_starts[start_row];
+            if !self.source[line_start..earliest.start_byte()]
+                .trim()
+                .is_empty()
+            {
+                attached.clear();
+            }
         }
         attached.reverse();
         attached
