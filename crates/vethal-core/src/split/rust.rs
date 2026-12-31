@@ -22,7 +22,7 @@ const BANNER_MARKERS: [&str; 8] = [
 
 const LONG_CONST_LINES: u32 = 10;
 
-struct Chunk {
+struct PieceDraft {
     start_line: u32,
     end_line: u32,
     def_line: Option<u32>,
@@ -32,7 +32,27 @@ struct Chunk {
     code: String,
 }
 
-impl Chunk {
+impl PieceDraft {
+    fn new(
+        start_line: u32,
+        end_line: u32,
+        def_line: Option<u32>,
+        symbol_name: Option<String>,
+        trait_name: Option<String>,
+        chunk_kind: &'static str,
+        code: String,
+    ) -> Self {
+        Self {
+            start_line,
+            end_line,
+            def_line,
+            symbol_name,
+            trait_name,
+            chunk_kind,
+            code,
+        }
+    }
+
     fn into_piece(self, rel_path: &str) -> PieceInput {
         let symbol_name = self.symbol_name.map(|name| nfc(&name));
         let trait_name = self.trait_name.map(|name| nfc(&name));
@@ -74,7 +94,7 @@ struct RustSplitter<'a> {
     import_lines: Vec<bool>,
     delimiter_lines: Vec<bool>,
     covered_lines: Vec<bool>,
-    chunks: Vec<Chunk>,
+    pieces: Vec<PieceDraft>,
 }
 
 impl<'a> RustSplitter<'a> {
@@ -96,7 +116,7 @@ impl<'a> RustSplitter<'a> {
             import_lines: vec![false; mask_len],
             delimiter_lines: vec![false; mask_len],
             covered_lines: vec![false; mask_len],
-            chunks: Vec::new(),
+            pieces: Vec::new(),
         }
     }
 
@@ -110,27 +130,27 @@ impl<'a> RustSplitter<'a> {
         self.lines[start..end].join("\n")
     }
 
-    fn collect_comment_lines(&mut self, node: Node<'_>) {
-        if matches!(node.kind(), "line_comment" | "block_comment") {
-            let (start, end) = node_lines(node);
-            mark_lines(&mut self.comment_lines, start, end);
-        }
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.children(&mut cursor).collect();
-        for child in children {
-            self.collect_comment_lines(child);
+    fn collect_comment_lines(&mut self, root: Node<'_>) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if matches!(node.kind(), "line_comment" | "block_comment") {
+                let (start, end) = node_lines(node);
+                mark_lines(&mut self.comment_lines, start, end);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
         }
     }
 
-    fn collect_error_lines(&mut self, node: Node<'_>) {
-        if node.kind() == "ERROR" || node.is_error() || node.is_missing() {
-            let (start, end) = node_lines(node);
-            mark_lines(&mut self.error_lines, start, end);
-        }
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.children(&mut cursor).collect();
-        for child in children {
-            self.collect_error_lines(child);
+    fn collect_error_lines(&mut self, root: Node<'_>) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if node.is_error() || node.is_missing() {
+                let (start, end) = node_lines(node);
+                mark_lines(&mut self.error_lines, start, end);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
         }
     }
 
@@ -144,6 +164,12 @@ impl<'a> RustSplitter<'a> {
                 "line_comment" | "block_comment" | "attribute_item"
             ) {
                 break;
+            }
+            if matches!(prev.kind(), "line_comment" | "block_comment") {
+                let text = self.node_text(prev).trim_start();
+                if text.starts_with("//!") || text.starts_with("/*!") {
+                    break;
+                }
             }
             let (prev_start, prev_end) = node_lines(prev);
             if prev_start == 0 || prev_end + 1 != current_start {
@@ -182,37 +208,53 @@ impl<'a> RustSplitter<'a> {
         }
     }
 
-    fn push_chunk(&mut self, chunk: Chunk) {
-        mark_lines(&mut self.covered_lines, chunk.start_line, chunk.end_line);
-        self.chunks.push(chunk);
+    fn push_piece(&mut self, piece: PieceDraft) {
+        mark_lines(&mut self.covered_lines, piece.start_line, piece.end_line);
+        self.pieces.push(piece);
     }
 
-    fn visit_scope(&mut self, node: Node<'_>) {
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.named_children(&mut cursor).collect();
-        for child in children {
-            match child.kind() {
-                "function_item" => self.emit_free_function(child, true),
-                "struct_item" => self.emit_simple_container(child, "struct", true),
-                "enum_item" => self.emit_simple_container(child, "enum", true),
-                "trait_item" => self.process_trait(child, true),
-                "impl_item" => self.process_impl(child, true),
-                "type_item" => self.emit_leaf_item(child, "type", true),
-                "macro_definition" => self.emit_leaf_item(child, "macro", true),
-                "const_item" | "static_item" => self.emit_long_const(child),
-                "macro_invocation" => self.emit_macro_call_block(child),
-                "mod_item" => self.process_module(child),
-                "use_declaration" => {
-                    let (start, end) = node_lines(child);
-                    mark_lines(&mut self.import_lines, start, end);
+    fn visit_scope(&mut self, root: Node<'_>) {
+        let mut stack = vec![root];
+        while let Some(scope) = stack.pop() {
+            let mut cursor = scope.walk();
+            let children: Vec<Node> = scope.named_children(&mut cursor).collect();
+            for child in children {
+                match child.kind() {
+                    "mod_item" => {
+                        if let Some(body) = self.process_module(child) {
+                            stack.push(body);
+                        }
+                    }
+                    "macro_invocation" => self.emit_macro_call_block(child),
+                    "use_declaration" => {
+                        let (start, end) = node_lines(child);
+                        mark_lines(&mut self.import_lines, start, end);
+                    }
+                    "ERROR" => self.recover_from_error(child),
+                    _ => {
+                        self.dispatch_named(child, true);
+                    }
                 }
-                "ERROR" => self.recover_from_error(child),
-                _ => {}
             }
         }
     }
 
-    fn emit_free_function(&mut self, node: Node<'_>, attach_trivia: bool) {
+    fn dispatch_named(&mut self, node: Node<'_>, attach_trivia: bool) -> bool {
+        match node.kind() {
+            "function_item" => self.emit_named(node, "function", attach_trivia),
+            "struct_item" => self.emit_named(node, "struct", attach_trivia),
+            "enum_item" => self.emit_named(node, "enum", attach_trivia),
+            "trait_item" => self.process_trait(node, attach_trivia),
+            "impl_item" => self.process_impl(node, attach_trivia),
+            "type_item" => self.emit_named(node, "type", attach_trivia),
+            "macro_definition" => self.emit_named(node, "macro", attach_trivia),
+            "const_item" | "static_item" => self.emit_long_const(node, attach_trivia),
+            _ => return false,
+        }
+        true
+    }
+
+    fn emit_named(&mut self, node: Node<'_>, kind: &'static str, attach_trivia: bool) {
         let Some(name_node) = node.child_by_field_name("name") else {
             return;
         };
@@ -220,15 +262,15 @@ impl<'a> RustSplitter<'a> {
         let (node_start, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, attach_trivia);
         let code = self.lines_code(start_line, node_end);
-        self.push_chunk(Chunk {
+        self.push_piece(PieceDraft::new(
             start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(name),
-            trait_name: None,
-            chunk_kind: "function",
+            node_end,
+            Some(node_start),
+            Some(name),
+            None,
+            kind,
             code,
-        });
+        ));
     }
 
     fn emit_method(
@@ -246,120 +288,79 @@ impl<'a> RustSplitter<'a> {
         let (node_start, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, attach_trivia);
         let code = self.lines_code(start_line, node_end);
-        self.push_chunk(Chunk {
+        self.push_piece(PieceDraft::new(
             start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(symbol),
-            trait_name: trait_name.map(nfc),
-            chunk_kind: "method",
+            node_end,
+            Some(node_start),
+            Some(symbol),
+            trait_name.map(nfc),
+            "method",
             code,
-        });
+        ));
     }
 
-    fn emit_simple_container(&mut self, node: Node<'_>, kind: &'static str, attach_trivia: bool) {
-        let Some(name_node) = node.child_by_field_name("name") else {
-            return;
-        };
-        let name = nfc(self.node_text(name_node).trim());
+    fn emit_long_const(&mut self, node: Node<'_>, attach_trivia: bool) {
         let (node_start, node_end) = node_lines(node);
-        let start_line = self.start_line_for(node, attach_trivia);
-        let code = self.lines_code(start_line, node_end);
-        self.push_chunk(Chunk {
-            start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(name),
-            trait_name: None,
-            chunk_kind: kind,
-            code,
-        });
-    }
-
-    fn emit_leaf_item(&mut self, node: Node<'_>, kind: &'static str, attach_trivia: bool) {
-        let Some(name_node) = node.child_by_field_name("name") else {
-            return;
-        };
-        let name = nfc(self.node_text(name_node).trim());
-        let (node_start, node_end) = node_lines(node);
-        let start_line = self.start_line_for(node, attach_trivia);
-        let code = self.lines_code(start_line, node_end);
-        self.push_chunk(Chunk {
-            start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(name),
-            trait_name: None,
-            chunk_kind: kind,
-            code,
-        });
-    }
-
-    fn emit_long_const(&mut self, node: Node<'_>) {
-        let (start_line, end_line) = node_lines(node);
-        if end_line.saturating_sub(start_line) < LONG_CONST_LINES {
+        if node_end.saturating_sub(node_start) < LONG_CONST_LINES {
             return;
         }
         let Some(name_node) = node.child_by_field_name("name") else {
             return;
         };
         let name = nfc(self.node_text(name_node).trim());
-        let code = self.lines_code(start_line, end_line);
-        self.push_chunk(Chunk {
+        let start_line = if attach_trivia {
+            self.start_line_for(node, true)
+        } else {
+            node_start
+        };
+        let code = self.lines_code(start_line, node_end);
+        self.push_piece(PieceDraft::new(
             start_line,
-            end_line,
-            def_line: None,
-            symbol_name: Some(name),
-            trait_name: None,
-            chunk_kind: "block",
+            node_end,
+            None,
+            Some(name),
+            None,
+            "block",
             code,
-        });
+        ));
     }
 
     fn emit_macro_call_block(&mut self, node: Node<'_>) {
         let (_, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, true);
         let code = self.lines_code(start_line, node_end);
-        self.push_chunk(Chunk {
-            start_line,
-            end_line: node_end,
-            def_line: None,
-            symbol_name: None,
-            trait_name: None,
-            chunk_kind: "block",
-            code,
-        });
+        self.push_piece(PieceDraft::new(
+            start_line, node_end, None, None, None, "block", code,
+        ));
     }
 
-    fn process_module(&mut self, node: Node<'_>) {
-        let Some(name_node) = node.child_by_field_name("name") else {
-            return;
-        };
+    fn process_module<'t>(&mut self, node: Node<'t>) -> Option<Node<'t>> {
+        let name_node = node.child_by_field_name("name")?;
         let name = nfc(self.node_text(name_node).trim());
         let trivia = self.attached_trivia(node);
         if let (Some(first), Some(last)) = (trivia.first(), trivia.last()) {
             let start_line = node_lines(*first).0;
             let end_line = node_lines(*last).1;
             let code = self.lines_code(start_line, end_line);
-            self.push_chunk(Chunk {
+            self.push_piece(PieceDraft::new(
                 start_line,
                 end_line,
-                def_line: None,
-                symbol_name: Some(name),
-                trait_name: None,
-                chunk_kind: "block",
+                None,
+                Some(name),
+                None,
+                "block",
                 code,
-            });
+            ));
         }
-        let (mod_start, _) = node_lines(node);
+        let (mod_start, mod_end) = node_lines(node);
         if let Some(body) = node.child_by_field_name("body") {
             let (_, body_end) = node_lines(body);
             mark_lines(&mut self.delimiter_lines, mod_start, mod_start);
             mark_lines(&mut self.delimiter_lines, body_end, body_end);
-            self.visit_scope(body);
+            Some(body)
         } else {
-            let (_, mod_end) = node_lines(node);
             mark_lines(&mut self.delimiter_lines, mod_start, mod_end);
+            None
         }
     }
 
@@ -375,15 +376,15 @@ impl<'a> RustSplitter<'a> {
         let (node_start, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, attach_trivia);
         let code = self.container_code(start_line, node_end, &members);
-        self.push_chunk(Chunk {
+        self.push_piece(PieceDraft::new(
             start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(type_name.clone()),
-            trait_name: trait_name.clone(),
-            chunk_kind: "impl",
+            node_end,
+            Some(node_start),
+            Some(type_name.clone()),
+            trait_name.clone(),
+            "impl",
             code,
-        });
+        ));
         for member in members {
             self.emit_method(member, &type_name, trait_name.as_deref(), attach_trivia);
         }
@@ -398,15 +399,15 @@ impl<'a> RustSplitter<'a> {
         let (node_start, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, attach_trivia);
         let code = self.container_code(start_line, node_end, &members);
-        self.push_chunk(Chunk {
+        self.push_piece(PieceDraft::new(
             start_line,
-            end_line: node_end,
-            def_line: Some(node_start),
-            symbol_name: Some(name.clone()),
-            trait_name: None,
-            chunk_kind: "interface",
+            node_end,
+            Some(node_start),
+            Some(name.clone()),
+            None,
+            "interface",
             code,
-        });
+        ));
         for member in members {
             self.emit_method(member, &name, None, attach_trivia);
         }
@@ -454,44 +455,48 @@ impl<'a> RustSplitter<'a> {
     }
 
     fn type_name(&self, node: Node<'_>) -> String {
-        match node.kind() {
-            "type_identifier" | "identifier" | "primitive_type" => {
-                self.node_text(node).trim().to_string()
-            }
-            "scoped_type_identifier" => node
-                .child_by_field_name("name")
-                .map(|name| self.node_text(name).trim().to_string())
-                .unwrap_or_else(|| fallback_type_name(self.node_text(node))),
-            "generic_type" => node
-                .child_by_field_name("type")
-                .map(|inner| self.type_name(inner))
-                .unwrap_or_else(|| fallback_type_name(self.node_text(node))),
-            _ => fallback_type_name(self.node_text(node)),
-        }
-    }
-
-    fn recover_from_error(&mut self, node: Node<'_>) {
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.named_children(&mut cursor).collect();
-        for child in children {
-            match child.kind() {
-                "function_item" => self.emit_free_function(child, false),
-                "struct_item" => self.emit_simple_container(child, "struct", false),
-                "enum_item" => self.emit_simple_container(child, "enum", false),
-                "trait_item" => self.process_trait(child, false),
-                "impl_item" => self.process_impl(child, false),
-                "type_item" => self.emit_leaf_item(child, "type", false),
-                "macro_definition" => self.emit_leaf_item(child, "macro", false),
-                _ => self.recover_from_error(child),
+        let mut current = node;
+        loop {
+            match current.kind() {
+                "type_identifier" | "identifier" | "primitive_type" => {
+                    return self.node_text(current).trim().to_string();
+                }
+                "scoped_type_identifier" => {
+                    if let Some(name) = current.child_by_field_name("name") {
+                        return self.node_text(name).trim().to_string();
+                    }
+                    return fallback_type_name(self.node_text(current));
+                }
+                "generic_type" => {
+                    if let Some(inner) = current.child_by_field_name("type") {
+                        current = inner;
+                    } else {
+                        return fallback_type_name(self.node_text(current));
+                    }
+                }
+                _ => return fallback_type_name(self.node_text(node)),
             }
         }
     }
 
-    fn error_gap_chunks(&self, rel_path: &str) -> Vec<Chunk> {
-        let mut chunks = Vec::new();
+    fn recover_from_error(&mut self, root: Node<'_>) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            let mut cursor = node.walk();
+            let children: Vec<Node> = node.named_children(&mut cursor).collect();
+            for child in children {
+                if !self.dispatch_named(child, false) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+
+    fn error_gap_pieces(&self, rel_path: &str) -> Vec<PieceDraft> {
+        let mut pieces = Vec::new();
         let last_line = self.lines.len();
         if last_line == 0 {
-            return chunks;
+            return pieces;
         }
         let mut line = 1usize;
         while line <= last_line {
@@ -517,23 +522,23 @@ impl<'a> RustSplitter<'a> {
                 for piece in
                     window::split_windows(rel_path, slice, start_1based, Some(Language::Rust))
                 {
-                    chunks.push(Chunk {
-                        start_line: piece.info.start_line,
-                        end_line: piece.info.end_line,
-                        def_line: None,
-                        symbol_name: None,
-                        trait_name: None,
-                        chunk_kind: "block",
-                        code: piece.code,
-                    });
+                    pieces.push(PieceDraft::new(
+                        piece.info.start_line,
+                        piece.info.end_line,
+                        None,
+                        None,
+                        None,
+                        "block",
+                        piece.code,
+                    ));
                 }
             }
             line = end + 1;
         }
-        chunks
+        pieces
     }
 
-    fn leftover_chunks(&self) -> Vec<Chunk> {
+    fn leftover_pieces(&self) -> Vec<PieceDraft> {
         let mut result = Vec::new();
         let mut current: Vec<usize> = Vec::new();
         for line_no in 1..=self.lines.len() {
@@ -558,7 +563,7 @@ impl<'a> RustSplitter<'a> {
         result
     }
 
-    fn flush_leftover(&self, current: &mut Vec<usize>, result: &mut Vec<Chunk>) {
+    fn flush_leftover(&self, current: &mut Vec<usize>, result: &mut Vec<PieceDraft>) {
         while current
             .last()
             .is_some_and(|&line_no| self.lines[line_no - 1].trim().is_empty())
@@ -577,36 +582,54 @@ impl<'a> RustSplitter<'a> {
             .iter()
             .all(|&line_no| self.comment_lines.get(line_no).copied().unwrap_or(false));
         if all_comments {
-            let has_inner_doc = nonblank.iter().any(|&line_no| {
-                let trimmed = self.lines[line_no - 1].trim_start();
-                trimmed.starts_with("//!") || trimmed.starts_with("/*!")
-            });
-            if !has_inner_doc && nonblank.len() < 3 {
-                current.clear();
-                return;
+            let mut segment = Vec::new();
+            for &line_no in current.iter() {
+                if self.lines[line_no - 1].trim().is_empty() {
+                    self.push_comment_segment(&mut segment, result);
+                } else {
+                    segment.push(line_no);
+                }
             }
+            self.push_comment_segment(&mut segment, result);
+            current.clear();
+            return;
         }
         let start_line = u32::try_from(*current.first().expect("nonempty leftover"))
             .expect("line number fits u32");
         let end_line = u32::try_from(*current.last().expect("nonempty leftover"))
             .expect("line number fits u32");
         let code = self.lines_code(start_line, end_line);
-        result.push(Chunk {
-            start_line,
-            end_line,
-            def_line: None,
-            symbol_name: None,
-            trait_name: None,
-            chunk_kind: "block",
-            code,
-        });
+        result.push(PieceDraft::new(
+            start_line, end_line, None, None, None, "block", code,
+        ));
         current.clear();
+    }
+
+    fn push_comment_segment(&self, segment: &mut Vec<usize>, result: &mut Vec<PieceDraft>) {
+        if segment.is_empty() {
+            return;
+        }
+        let has_inner_doc = segment.iter().any(|&line_no| {
+            let trimmed = self.lines[line_no - 1].trim_start();
+            trimmed.starts_with("//!") || trimmed.starts_with("/*!")
+        });
+        if has_inner_doc || segment.len() >= 3 {
+            let start_line = u32::try_from(*segment.first().expect("nonempty segment"))
+                .expect("line number fits u32");
+            let end_line = u32::try_from(*segment.last().expect("nonempty segment"))
+                .expect("line number fits u32");
+            let code = self.lines_code(start_line, end_line);
+            result.push(PieceDraft::new(
+                start_line, end_line, None, None, None, "block", code,
+            ));
+        }
+        segment.clear();
     }
 
     fn finish(self, rel_path: &str) -> Vec<PieceInput> {
         let mut pieces = Vec::new();
-        for chunk in self.chunks {
-            let piece = chunk.into_piece(rel_path);
+        for draft in self.pieces {
+            let piece = draft.into_piece(rel_path);
             pieces.extend(oversize::split_oversize(piece, Some(Language::Rust)));
         }
         pieces
@@ -634,10 +657,24 @@ fn fallback_type_name(text: &str) -> String {
 
 fn compute_banner_lines(lines: &[&str]) -> Vec<bool> {
     let mut banner = vec![false; lines.len() + 1];
-    let mut count = 0;
-    while count < lines.len() && lines[count].trim_start().starts_with("//") {
-        count += 1;
+    if lines.is_empty() {
+        return banner;
     }
+    let first = lines[0].trim_start();
+    let count = if first.starts_with("//") {
+        let mut count = 0;
+        while count < lines.len() && lines[count].trim_start().starts_with("//") {
+            count += 1;
+        }
+        count
+    } else if first.starts_with("/*") {
+        match lines.iter().position(|line| line.contains("*/")) {
+            Some(end) => end + 1,
+            None => return banner,
+        }
+    } else {
+        return banner;
+    };
     let has_marker = (0..count).any(|index| {
         BANNER_MARKERS
             .iter()
@@ -687,10 +724,10 @@ pub(crate) fn split_rust(rel_path: &str, normalized: &str, lines: &[&str]) -> Ve
     } else {
         splitter.visit_scope(root);
     }
-    let mut extra = splitter.leftover_chunks();
-    extra.extend(splitter.error_gap_chunks(rel_path));
-    splitter.chunks.extend(extra);
-    splitter.chunks.sort_by_key(|chunk| chunk.start_line);
+    let mut extra = splitter.leftover_pieces();
+    extra.extend(splitter.error_gap_pieces(rel_path));
+    splitter.pieces.extend(extra);
+    splitter.pieces.sort_by_key(|piece| piece.start_line);
     splitter.finish(rel_path)
 }
 #[cfg(test)]
@@ -1422,6 +1459,231 @@ pub fn ok_after() -> i32 {
             assert_eq!(part.info.def_line, Some(1));
             assert!(part.code.len() <= 7_000);
         }
+    }
+
+    #[test]
+    fn split_file_handles_deeply_nested_rust_expressions_iteratively() {
+        let depth = 5_000;
+        let expression = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+        let source = format!("pub fn deep() -> i32 {{\n    {expression}\n}}\n");
+        let output = split_file("src/deep.rs", &source);
+
+        assert!(!output.pieces.is_empty());
+        let part_count = u32::try_from(output.pieces.len()).expect("part count fits u32");
+        for (index, piece) in output.pieces.iter().enumerate() {
+            let expected_part = u32::try_from(index + 1).expect("part number fits u32");
+            assert_eq!(piece.info.symbol_name.as_deref(), Some("deep"));
+            assert_eq!(piece.info.symbol_tail.as_deref(), Some("deep"));
+            assert_eq!(piece.info.chunk_kind, "function");
+            assert_eq!(piece.info.def_line, Some(1));
+            assert_eq!(piece.info.part, Some(expected_part));
+            assert_eq!(piece.info.part_count, Some(part_count));
+        }
+    }
+
+    #[test]
+    fn split_file_attaches_docs_and_attributes_to_long_constants() {
+        let source = "\
+/// Lookup table.
+#[allow(dead_code)]
+pub const TABLE: [u32; 10] = [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+];
+";
+        let output = split_file("src/table.rs", source);
+
+        assert_eq!(output.pieces.len(), 1);
+        let piece = &output.pieces[0];
+        assert_eq!(piece.info.symbol_name.as_deref(), Some("TABLE"));
+        assert_eq!(piece.info.chunk_kind, "block");
+        assert_eq!(piece.info.start_line, 1);
+        assert_eq!(piece.info.end_line, 14);
+        assert_eq!(piece.info.def_line, None);
+        assert_eq!(piece.code, source.trim_end());
+    }
+
+    #[test]
+    fn split_file_long_const_threshold_is_ten_lines_versus_eleven_lines() {
+        let mut lines = vec!["pub const TEN: [u32; 8] = [".to_string()];
+        for value in 1..=8 {
+            lines.push(format!("    {value},"));
+        }
+        lines.push("];".to_string());
+        lines.push(String::new());
+        lines.push("pub fn gap() {}".to_string());
+        lines.push(String::new());
+        lines.push("pub const ELEVEN: [u32; 9] = [".to_string());
+        for value in 1..=9 {
+            lines.push(format!("    {value},"));
+        }
+        lines.push("];".to_string());
+        let source = lines.join("\n") + "\n";
+
+        let output = split_file("src/consts.rs", &source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (None, "block", 1, 10, None),
+                (Some("gap"), "function", 12, 12, Some(12)),
+                (Some("ELEVEN"), "block", 14, 24, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_file_keeps_inner_docs_as_leftovers_instead_of_attaching_them() {
+        let root_source = "\
+//! Module docs.
+fn a() {}
+
+/*! Block module docs. */
+fn b() {}
+";
+        let output = split_file("src/docs.rs", root_source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (None, "block", 1, 1, None),
+                (Some("a"), "function", 2, 2, Some(2)),
+                (None, "block", 4, 4, None),
+                (Some("b"), "function", 5, 5, Some(5)),
+            ]
+        );
+        assert_eq!(output.pieces[0].code, "//! Module docs.");
+        assert_eq!(output.pieces[2].code, "/*! Block module docs. */");
+
+        let nested_source = "\
+pub mod inner {
+    //! Inner module docs.
+    fn nested() {}
+}
+";
+        let output = split_file("src/nested_docs.rs", nested_source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (None, "block", 2, 2, None),
+                (Some("nested"), "function", 3, 3, Some(3)),
+            ]
+        );
+        assert_eq!(output.pieces[0].code, "    //! Inner module docs.");
+    }
+
+    #[test]
+    fn split_file_evaluates_standalone_plain_comment_runs_consecutively() {
+        let source = "\
+// skip one line
+
+// keep one
+// keep two
+// keep three
+
+// skip two a
+// skip two b
+
+// skip two c
+// skip two d
+
+pub fn after() -> u32 {
+    1
+}
+";
+        let output = split_file("src/comments.rs", source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (None, "block", 3, 5, None),
+                (Some("after"), "function", 13, 15, Some(13)),
+            ]
+        );
+        assert_eq!(
+            output.pieces[0].code,
+            "// keep one\n// keep two\n// keep three"
+        );
+    }
+
+    #[test]
+    fn split_file_skips_block_style_license_banner() {
+        let source = "\
+/* Copyright 2026 Example Authors. */
+#[derive(Debug)]
+pub struct Boxed {
+    pub value: u32,
+}
+";
+        let output = split_file("src/boxed.rs", source);
+        assert_eq!(output.pieces.len(), 1);
+        let piece = &output.pieces[0];
+        assert_eq!(piece.info.symbol_name.as_deref(), Some("Boxed"));
+        assert_eq!(piece.info.chunk_kind, "struct");
+        assert_eq!(piece.info.start_line, 2);
+        assert_eq!(piece.info.end_line, 5);
+        assert_eq!(piece.info.def_line, Some(3));
+        assert_eq!(
+            piece.code,
+            "#[derive(Debug)]\npub struct Boxed {\n    pub value: u32,\n}"
+        );
     }
 
     #[test]

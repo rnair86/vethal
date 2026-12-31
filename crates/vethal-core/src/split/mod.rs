@@ -51,7 +51,8 @@ pub struct SplitOutput {
 /// Splits one source file into indexed Pieces ready for `IndexStore::replace_file`.
 ///
 /// Strips a leading UTF-8 BOM and normalizes `\r\n` and `\r` to `\n`. Rust files
-/// use the structural `tree-sitter-rust` splitter; other files use fallback
+/// use the structural `tree-sitter-rust` splitter, falling back to 80-line
+/// windows for syntax-error gaps or unparseable input; other files use fallback
 /// 80-line/15-line-overlap windows. Oversized Pieces are split into numbered
 /// parts. Duplicate or contained parts from adjacent overlapping windows are
 /// removed, then each window's surviving parts are renumbered `1..=m` with
