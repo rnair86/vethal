@@ -18,13 +18,18 @@ pub trait IndexStore: Send + Sync {
     /// Look up one indexed file by its project-relative path.
     fn file(&self, path: &str) -> Result<Option<FileRecord>, StoreError>;
 
-    /// List every indexed file.
+    /// List every indexed file, ordered by project-relative path.
     fn all_files(&self) -> Result<Vec<FileRecord>, StoreError>;
 
     /// List metadata for every Piece in one file, without code bodies.
+    ///
+    /// Ordered by start line, with deterministic metadata tie-breakers.
     fn outline(&self, path: &str) -> Result<Vec<PieceInfo>, StoreError>;
 
     /// Exact full names, then exact short names, then partial names (ranked).
+    ///
+    /// Within each tier, matches are ordered by relative path and start line,
+    /// with deterministic metadata tie-breakers.
     fn find_name(
         &self,
         name: &str,
@@ -34,6 +39,8 @@ pub trait IndexStore: Send + Sync {
     ) -> Result<NameSearchResult, StoreError>;
 
     /// Best lexical word matches first. Terms are plain words, never engine syntax.
+    ///
+    /// Tied matches are ordered by relative path and start line.
     fn search_words(
         &self,
         terms: &[String],
