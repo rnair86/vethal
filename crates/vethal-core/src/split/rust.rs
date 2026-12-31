@@ -88,6 +88,23 @@ impl PieceDraft {
     }
 }
 
+struct ContainerMeta {
+    name: String,
+    trait_name: Option<String>,
+    kind: &'static str,
+    def_line: u32,
+    attach_trivia: bool,
+}
+
+struct MacroMember {
+    start_line: u32,
+    end_line: u32,
+    def_line: u32,
+    method_name: String,
+    code: String,
+    body_span: Option<(usize, usize)>,
+}
+
 struct RustSplitter<'a> {
     source: &'a str,
     lines: &'a [&'a str],
@@ -288,9 +305,9 @@ impl<'a> RustSplitter<'a> {
                         let (start, end) = node_lines(child);
                         mark_lines(&mut self.import_lines, start, end);
                     }
-                    "ERROR" => self.recover_from_error(child),
+                    "ERROR" => self.recover_from_error(child, macro_depth),
                     _ => {
-                        self.dispatch_named(child, true);
+                        self.dispatch_named(child, true, macro_depth);
                     }
                 }
             }
@@ -298,25 +315,7 @@ impl<'a> RustSplitter<'a> {
     }
 
     fn process_macro_invocation(&mut self, node: Node<'_>, macro_depth: usize) {
-        if macro_depth >= MAX_MACRO_DEPTH {
-            self.emit_macro_call_block(node);
-            return;
-        }
-        let Some(token_tree) = Self::macro_token_tree(node) else {
-            self.emit_macro_call_block(node);
-            return;
-        };
-        let token_text = self.node_text(token_tree);
-        if !token_text.starts_with('{') || !token_text.ends_with('}') {
-            self.emit_macro_call_block(node);
-            return;
-        }
-        let (body_start, body_end) = (token_tree.start_byte() + 1, token_tree.end_byte() - 1);
-        if body_end <= body_start || self.source[body_start..body_end].trim().is_empty() {
-            self.emit_macro_call_block(node);
-            return;
-        }
-        let Some(body_tree) = self.parse_included_macro_body(token_tree) else {
+        let Some((token_tree, body_tree)) = self.eligible_macro_body(node, macro_depth) else {
             self.emit_macro_call_block(node);
             return;
         };
@@ -324,7 +323,7 @@ impl<'a> RustSplitter<'a> {
         let pieces_before = self.pieces.len();
         self.collect_line_masks(body_root);
         if body_root.kind() == "ERROR" {
-            self.recover_from_error(body_root);
+            self.recover_from_error(body_root, macro_depth + 1);
         } else {
             self.visit_scope(body_root, macro_depth + 1);
         }
@@ -332,13 +331,93 @@ impl<'a> RustSplitter<'a> {
             .iter()
             .any(|piece| piece.symbol_name.is_some());
         if recovered_named {
-            let (macro_start, macro_end) = node_lines(node);
-            let (tree_start, tree_end) = node_lines(token_tree);
-            mark_lines(&mut self.delimiter_lines, macro_start, tree_start);
-            mark_lines(&mut self.delimiter_lines, tree_end, macro_end);
+            self.mark_macro_delimiters(node, token_tree);
         } else {
             self.pieces.truncate(pieces_before);
             self.emit_macro_call_block(node);
+        }
+    }
+
+    fn eligible_macro_body<'t>(
+        &self,
+        node: Node<'t>,
+        macro_depth: usize,
+    ) -> Option<(Node<'t>, Tree)> {
+        if macro_depth >= MAX_MACRO_DEPTH {
+            return None;
+        }
+        let token_tree = Self::macro_token_tree(node)?;
+        let token_text = self.node_text(token_tree);
+        if !token_text.starts_with('{') || !token_text.ends_with('}') {
+            return None;
+        }
+        let (body_start, body_end) = (token_tree.start_byte() + 1, token_tree.end_byte() - 1);
+        if body_end <= body_start || self.source[body_start..body_end].trim().is_empty() {
+            return None;
+        }
+        let body_tree = self.parse_included_macro_body(token_tree)?;
+        Some((token_tree, body_tree))
+    }
+
+    fn mark_macro_delimiters(&mut self, node: Node<'_>, token_tree: Node<'_>) {
+        let (macro_start, macro_end) = node_lines(node);
+        let (tree_start, tree_end) = node_lines(token_tree);
+        let line_start_byte = |line: u32| self.line_starts[(line - 1) as usize];
+        let line_end_byte = |line: u32| {
+            let index = (line - 1) as usize;
+            self.line_starts[index] + self.lines[index].len()
+        };
+        for line in macro_start..tree_start {
+            let start = line_start_byte(line);
+            let end = line_end_byte(line);
+            let prefix_end = if line == macro_start && node.start_byte() >= start {
+                node.start_byte().min(end)
+            } else {
+                start
+            };
+            if self.source[start..prefix_end].trim().is_empty() {
+                self.delimiter_lines[line as usize] = true;
+            }
+        }
+        let open_idx = (tree_start - 1) as usize;
+        let open_start = self.line_starts[open_idx];
+        let open_end = open_start + self.lines[open_idx].len();
+        let open_prefix_end = if node.start_byte() >= open_start && node.start_byte() <= open_end {
+            node.start_byte()
+        } else {
+            token_tree.start_byte().min(open_end)
+        };
+        let after_open = token_tree.start_byte() + 1;
+        let open_suffix = if after_open <= open_end {
+            &self.source[after_open..open_end]
+        } else {
+            ""
+        };
+        if self.source[open_start..open_prefix_end].trim().is_empty()
+            && delimiter_tail_is_only_delimiters(open_suffix)
+        {
+            self.delimiter_lines[tree_start as usize] = true;
+        }
+        let close_idx = (tree_end - 1) as usize;
+        let close_start = self.line_starts[close_idx];
+        let close_end = close_start + self.lines[close_idx].len();
+        let closing_brace = token_tree.end_byte().saturating_sub(1);
+        if tree_end != tree_start && closing_brace >= close_start && closing_brace <= close_end {
+            let after_close = token_tree.end_byte().min(close_end);
+            let close_suffix = &self.source[after_close..close_end];
+            if self.source[close_start..closing_brace].trim().is_empty()
+                && delimiter_tail_is_only_delimiters(close_suffix)
+            {
+                self.delimiter_lines[tree_end as usize] = true;
+            }
+        }
+        if macro_end > tree_end {
+            for line in (tree_end + 1)..=macro_end {
+                let text = self.lines[(line - 1) as usize].trim();
+                if delimiter_tail_is_only_delimiters(text) {
+                    self.delimiter_lines[line as usize] = true;
+                }
+            }
         }
     }
 
@@ -373,13 +452,13 @@ impl<'a> RustSplitter<'a> {
         parser.parse(self.source, None)
     }
 
-    fn dispatch_named(&mut self, node: Node<'_>, attach_trivia: bool) -> bool {
+    fn dispatch_named(&mut self, node: Node<'_>, attach_trivia: bool, macro_depth: usize) -> bool {
         match node.kind() {
             "function_item" => self.emit_named(node, "function", attach_trivia),
             "struct_item" => self.emit_named(node, "struct", attach_trivia),
             "enum_item" => self.emit_named(node, "enum", attach_trivia),
-            "trait_item" => self.process_trait(node, attach_trivia),
-            "impl_item" => self.process_impl(node, attach_trivia),
+            "trait_item" => self.process_trait(node, attach_trivia, macro_depth),
+            "impl_item" => self.process_impl(node, attach_trivia, macro_depth),
             "type_item" => self.emit_named(node, "type", attach_trivia),
             "macro_definition" => self.emit_named(node, "macro", attach_trivia),
             "const_item" | "static_item" => self.emit_long_const(node, attach_trivia),
@@ -503,19 +582,29 @@ impl<'a> RustSplitter<'a> {
         }
     }
 
-    fn emit_container(
-        &mut self,
-        node: Node<'_>,
-        name: String,
-        trait_name: Option<String>,
-        kind: &'static str,
-        def_line: u32,
-        attach_trivia: bool,
-    ) {
+    fn emit_container(&mut self, node: Node<'_>, meta: ContainerMeta, macro_depth: usize) {
+        let ContainerMeta {
+            name,
+            trait_name,
+            kind,
+            def_line,
+            attach_trivia,
+        } = meta;
         let members = Self::member_functions(node);
+        let mut nested_members = Vec::new();
+        if let Some(body) = node.child_by_field_name("body") {
+            self.collect_member_macros(body, macro_depth, &mut nested_members);
+        }
+        let mut body_spans: Vec<(usize, usize)> = members
+            .iter()
+            .filter_map(|member| member.child_by_field_name("body"))
+            .filter(|body| body.kind() == "block")
+            .map(|body| (body.start_byte(), body.end_byte()))
+            .collect();
+        body_spans.extend(nested_members.iter().filter_map(|member| member.body_span));
         let (_, node_end) = node_lines(node);
         let start_line = self.start_line_for(node, attach_trivia);
-        let (code, line_map) = self.container_code(start_line, node_end, &members);
+        let (code, line_map) = self.container_code(start_line, node_end, &body_spans);
         let mut draft = PieceDraft::new(
             start_line,
             node_end,
@@ -530,9 +619,21 @@ impl<'a> RustSplitter<'a> {
         for member in members {
             self.emit_method(member, &name, trait_name.as_deref(), attach_trivia);
         }
+        for member in nested_members {
+            let symbol = nfc(&format!("{name}::{}", member.method_name));
+            self.push_piece(PieceDraft::new(
+                member.start_line,
+                member.end_line,
+                Some(member.def_line),
+                Some(symbol),
+                trait_name.clone(),
+                "method",
+                member.code,
+            ));
+        }
     }
 
-    fn process_impl(&mut self, node: Node<'_>, attach_trivia: bool) {
+    fn process_impl(&mut self, node: Node<'_>, attach_trivia: bool, macro_depth: usize) {
         let Some(type_node) = node.child_by_field_name("type") else {
             return;
         };
@@ -541,16 +642,36 @@ impl<'a> RustSplitter<'a> {
             .child_by_field_name("trait")
             .map(|trait_node| nfc(self.node_text(trait_node).trim()));
         let def_line = node_lines(type_node).0;
-        self.emit_container(node, type_name, trait_name, "impl", def_line, attach_trivia);
+        self.emit_container(
+            node,
+            ContainerMeta {
+                name: type_name,
+                trait_name,
+                kind: "impl",
+                def_line,
+                attach_trivia,
+            },
+            macro_depth,
+        );
     }
 
-    fn process_trait(&mut self, node: Node<'_>, attach_trivia: bool) {
+    fn process_trait(&mut self, node: Node<'_>, attach_trivia: bool, macro_depth: usize) {
         let Some(name_node) = node.child_by_field_name("name") else {
             return;
         };
         let name = nfc(self.node_text(name_node).trim());
         let def_line = node_lines(name_node).0;
-        self.emit_container(node, name, None, "interface", def_line, attach_trivia);
+        self.emit_container(
+            node,
+            ContainerMeta {
+                name,
+                trait_name: None,
+                kind: "interface",
+                def_line,
+                attach_trivia,
+            },
+            macro_depth,
+        );
     }
 
     fn member_functions<'t>(node: Node<'t>) -> Vec<Node<'t>> {
@@ -563,21 +684,85 @@ impl<'a> RustSplitter<'a> {
             .collect()
     }
 
+    fn collect_member_macros(
+        &mut self,
+        body: Node<'_>,
+        macro_depth: usize,
+        out: &mut Vec<MacroMember>,
+    ) {
+        let mut cursor = body.walk();
+        let children: Vec<Node> = body.named_children(&mut cursor).collect();
+        for child in children {
+            if child.kind() == "macro_invocation"
+                && let Some((_token_tree, body_tree)) = self.eligible_macro_body(child, macro_depth)
+            {
+                let body_root = body_tree.root_node();
+                self.collect_line_masks(body_root);
+                self.collect_macro_members(body_root, macro_depth + 1, out);
+            }
+        }
+    }
+
+    fn collect_macro_members(
+        &mut self,
+        scope: Node<'_>,
+        macro_depth: usize,
+        out: &mut Vec<MacroMember>,
+    ) {
+        let mut cursor = scope.walk();
+        let children: Vec<Node> = scope.named_children(&mut cursor).collect();
+        for child in children {
+            match child.kind() {
+                "function_item" => {
+                    if let Some(member) = self.macro_member(child) {
+                        out.push(member);
+                    }
+                }
+                "macro_invocation" => {
+                    if let Some((_token_tree, body_tree)) =
+                        self.eligible_macro_body(child, macro_depth)
+                    {
+                        let body_root = body_tree.root_node();
+                        self.collect_line_masks(body_root);
+                        self.collect_macro_members(body_root, macro_depth + 1, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn macro_member(&self, node: Node<'_>) -> Option<MacroMember> {
+        let name_node = node.child_by_field_name("name")?;
+        let (_, node_end) = node_lines(node);
+        let start_line = self.start_line_for(node, true);
+        let body_span = node
+            .child_by_field_name("body")
+            .filter(|body| body.kind() == "block")
+            .map(|body| (body.start_byte(), body.end_byte()));
+        Some(MacroMember {
+            start_line,
+            end_line: node_end,
+            def_line: function_def_line(node),
+            method_name: nfc(self.node_text(name_node).trim()),
+            code: self.lines_code(start_line, node_end),
+            body_span,
+        })
+    }
+
     fn container_code(
         &self,
         start_line: u32,
         end_line: u32,
-        members: &[Node<'_>],
+        body_spans: &[(usize, usize)],
     ) -> (String, Option<Vec<(u32, u32)>>) {
         let raw = self.lines_code(start_line, end_line);
         let slice_start = self.line_starts[(start_line - 1) as usize];
-        let mut replacements: Vec<(usize, usize)> = members
+        let mut replacements: Vec<(usize, usize)> = body_spans
             .iter()
-            .filter_map(|member| member.child_by_field_name("body"))
-            .filter(|body| body.kind() == "block")
-            .filter_map(|body| {
-                let start = body.start_byte().checked_sub(slice_start)?;
-                let end = body.end_byte().checked_sub(slice_start)?;
+            .filter_map(|&(body_start, body_end)| {
+                let start = body_start.checked_sub(slice_start)?;
+                let end = body_end.checked_sub(slice_start)?;
                 (start <= end && end <= raw.len()).then_some((start, end))
             })
             .collect();
@@ -673,13 +858,13 @@ impl<'a> RustSplitter<'a> {
         }
     }
 
-    fn recover_from_error(&mut self, root: Node<'_>) {
+    fn recover_from_error(&mut self, root: Node<'_>, macro_depth: usize) {
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             let mut cursor = node.walk();
             let children: Vec<Node> = node.named_children(&mut cursor).collect();
             for child in children {
-                if !self.dispatch_named(child, false) {
+                if !self.dispatch_named(child, false, macro_depth) {
                     stack.push(child);
                 }
             }
@@ -903,6 +1088,11 @@ fn compute_banner_lines(lines: &[&str]) -> Vec<bool> {
     banner
 }
 
+fn delimiter_tail_is_only_delimiters(tail: &str) -> bool {
+    let trimmed = tail.trim();
+    trimmed.is_empty() || trimmed == ";" || trimmed.starts_with("//") || trimmed.starts_with("/*")
+}
+
 fn node_lines(node: Node<'_>) -> (u32, u32) {
     let start = node.start_position();
     let end = node.end_position();
@@ -941,7 +1131,7 @@ pub(crate) fn split_rust(
     let mut splitter = RustSplitter::new(normalized, lines, line_starts);
     splitter.collect_line_masks(root);
     if root.kind() == "ERROR" {
-        splitter.recover_from_error(root);
+        splitter.recover_from_error(root, 0);
     } else {
         splitter.visit_scope(root, 0);
     }

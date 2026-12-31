@@ -195,3 +195,135 @@ fn split_file_handles_single_line_and_empty_brace_macro_bodies() {
     let output = split_file("src/malformed_macro.rs", malformed);
     assert!(!output.pieces.is_empty());
 }
+
+#[test]
+fn split_file_extracts_macro_wrapped_methods_inside_containers() {
+    let source = "\
+impl Stream {
+    cfg_net! {
+        /// Connects the stream.
+        pub fn connect(&self) -> bool {
+            true
+        }
+    }
+}
+
+impl fmt::Display for Stream {
+    cfg_net! {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, \"stream\")
+        }
+    }
+}
+
+pub trait Store {
+    cfg_unix! {
+        fn has(&self) -> bool {
+            true
+        }
+    }
+}
+";
+    let output = split_file("src/macro_members.rs", source);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (Some("Stream"), "impl", 1, 8, Some(1)),
+            (Some("Stream::connect"), "method", 3, 6, Some(4)),
+            (Some("Stream"), "impl", 10, 16, Some(10)),
+            (Some("Stream::fmt"), "method", 12, 14, Some(12)),
+            (Some("Store"), "interface", 18, 24, Some(18)),
+            (Some("Store::has"), "method", 20, 22, Some(20)),
+        ]
+    );
+    assert_eq!(output.pieces[1].info.trait_name, None);
+    assert_eq!(
+        output.pieces[2].info.trait_name.as_deref(),
+        Some("fmt::Display")
+    );
+    assert_eq!(
+        output.pieces[3].info.trait_name.as_deref(),
+        Some("fmt::Display")
+    );
+    assert_eq!(output.pieces[4].info.trait_name, None);
+    assert_eq!(
+        output.pieces[0].code,
+        "impl Stream {\n    cfg_net! {\n        /// Connects the stream.\n        pub fn connect(&self) -> bool { ... }\n    }\n}"
+    );
+    assert_eq!(
+        output.pieces[1].code,
+        "        /// Connects the stream.\n        pub fn connect(&self) -> bool {\n            true\n        }"
+    );
+    assert_eq!(
+        output.pieces[2].code,
+        "impl fmt::Display for Stream {\n    cfg_net! {\n        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { ... }\n    }\n}"
+    );
+    assert_eq!(
+        output.pieces[4].code,
+        "pub trait Store {\n    cfg_unix! {\n        fn has(&self) -> bool { ... }\n    }\n}"
+    );
+}
+
+#[test]
+fn split_file_preserves_code_sharing_macro_delimiter_lines() {
+    let open = "m! { const FLAG: bool = true;\n    pub fn f() {}\n}\n";
+    let output = split_file("src/open_macro_delimiter.rs", open);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (None, "block", 1, 1, None),
+            (Some("f"), "function", 2, 2, Some(2)),
+        ]
+    );
+    assert_eq!(output.pieces[0].code, "m! { const FLAG: bool = true;");
+
+    let close = "m! {\n    pub fn f() {}\n    const FLAG: bool = true; }\n";
+    let output = split_file("src/close_macro_delimiter.rs", close);
+    let summary: Vec<Row<'_>> = output
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.info.symbol_name.as_deref(),
+                piece.info.chunk_kind.as_str(),
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.info.def_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (Some("f"), "function", 2, 2, Some(2)),
+            (None, "block", 3, 3, None),
+        ]
+    );
+    assert_eq!(output.pieces[1].code, "    const FLAG: bool = true; }");
+}
