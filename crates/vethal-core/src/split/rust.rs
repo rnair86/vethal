@@ -238,7 +238,15 @@ impl<'a> RustSplitter<'a> {
                 .trim()
                 .is_empty()
             {
-                attached.clear();
+                while let Some(&last) = attached.last() {
+                    if matches!(last.kind(), "line_comment" | "block_comment")
+                        && last.start_position().row == start_row
+                    {
+                        attached.pop();
+                    } else {
+                        break;
+                    }
+                }
             }
         }
         attached.reverse();

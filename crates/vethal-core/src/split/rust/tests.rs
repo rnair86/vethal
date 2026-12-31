@@ -1075,6 +1075,40 @@ fn split_file_attaches_a_long_leading_comment_sequence_linearly() {
 }
 
 #[test]
+fn split_file_keeps_leading_docs_after_a_previous_definitions_trailing_comment() {
+    for trailing in ["// explains a", "/* explains a */"] {
+        let source = format!(
+            "fn a() {{}} {trailing}\n/// Builds a value.\n#[inline]\npub fn build() -> u32 {{\n    1\n}}\n"
+        );
+        let output = split_file("src/trailing_then_docs.rs", &source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (Some("a"), "function", 1, 1, Some(1)),
+                (Some("build"), "function", 2, 6, Some(4)),
+            ]
+        );
+        assert_eq!(
+            output.pieces[1].code,
+            "/// Builds a value.\n#[inline]\npub fn build() -> u32 {\n    1\n}"
+        );
+    }
+}
+
+#[test]
 fn split_file_does_not_attach_trailing_comments_to_the_next_definition() {
     for second_line_comment in [false, true] {
         let trailing = if second_line_comment {
