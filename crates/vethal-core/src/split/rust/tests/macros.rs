@@ -442,11 +442,28 @@ fn split_file_handles_multiline_comments_after_macro_braces() {
             .collect::<Vec<_>>()
     );
 
-    let long_comment =
-        "m! {\n    pub fn f() {}\n} /* note\n line two\n line three\n line four */\n";
+    let long_comment = "m! {\n    pub fn f() {}\n} /* note\n line two\n line three\n line four */\nconst AFTER: bool = true;\n";
     let output = split_file("src/macro_long_multiline_comment.rs", long_comment);
-    assert_eq!(output.pieces.len(), 1);
-    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+    assert!(
+        output
+            .pieces
+            .iter()
+            .any(|piece| piece.info.symbol_name.as_deref() == Some("f")),
+        "missing extracted function for long comment case"
+    );
+    assert!(
+        output
+            .pieces
+            .iter()
+            .any(|piece| piece.info.symbol_name.is_none()
+                && piece.code.contains("const AFTER: bool = true;")),
+        "code after long multiline comment was dropped: {:?}",
+        output
+            .pieces
+            .iter()
+            .map(|piece| piece.code.as_str())
+            .collect::<Vec<_>>()
+    );
 
     let nested_comment =
         "m! {\n    pub fn f() {}\n} /* outer /* inner */ still outer\n next line */\n";
