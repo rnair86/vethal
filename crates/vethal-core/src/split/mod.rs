@@ -1,5 +1,7 @@
 //! Source normalization and splitting into indexable pieces.
 
+use std::collections::HashSet;
+
 use crate::domain::PieceInput;
 
 mod normalize;
@@ -57,10 +59,57 @@ pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
     let line_index = normalize::LineIndex::new(&normalized);
     let lines = line_index.lines(&normalized);
     let mut pieces = Vec::new();
-    for piece in window::split_windows(rel_path, &lines, 1, language) {
-        pieces.extend(oversize::split_oversize(piece, language));
+    let mut pending: Vec<PieceInput> = Vec::new();
+    let mut seen_in_earlier_windows = HashSet::new();
+    for window_piece in window::split_windows(rel_path, &lines, 1, language) {
+        let mut current = Vec::new();
+        let mut window_keys = Vec::new();
+        for piece in oversize::split_oversize(window_piece, language) {
+            let key = (
+                piece.info.start_line,
+                piece.info.end_line,
+                piece.code.clone(),
+            );
+            if seen_in_earlier_windows.contains(&key) {
+                continue;
+            }
+            window_keys.push(key);
+            current.push(piece);
+        }
+
+        current.retain(|piece| {
+            !pending
+                .iter()
+                .any(|earlier| strictly_contains(earlier, piece))
+        });
+        pending.retain(|piece| !current.iter().any(|later| strictly_contains(later, piece)));
+        pieces.append(&mut pending);
+        pending = current;
+        seen_in_earlier_windows.extend(window_keys);
     }
+    pieces.append(&mut pending);
     SplitOutput { language, pieces }
+}
+
+fn strictly_contains(outer: &PieceInput, inner: &PieceInput) -> bool {
+    let outer_start = outer.info.start_line;
+    let outer_end = outer.info.end_line;
+    let inner_start = inner.info.start_line;
+    let inner_end = inner.info.end_line;
+    if inner_start < outer_start || inner_end > outer_end {
+        return false;
+    }
+    if inner_start == outer_start && inner_end == outer_end {
+        return false;
+    }
+
+    let outer_lines: Vec<&str> = outer.code.split('\n').collect();
+    let first = (inner_start - outer_start) as usize;
+    let last = (inner_end - outer_start) as usize;
+    if last >= outer_lines.len() {
+        return false;
+    }
+    outer_lines[first..=last].join("\n") == inner.code
 }
 
 #[cfg(test)]
@@ -163,6 +212,38 @@ mod tests {
         assert_eq!(
             output.pieces[0].code.len() + output.pieces[1].code.len(),
             line.len()
+        );
+    }
+
+    #[test]
+    fn split_file_deduplicates_oversize_parts_from_overlapping_windows() {
+        let mut lines: Vec<String> = (0..100).map(|index| format!("line {index}")).collect();
+        lines[69] = "x".repeat(20_000);
+        let source = lines.join("\n");
+        let output = split_file("big.txt", &source);
+
+        let ranges: Vec<(u32, u32)> = output
+            .pieces
+            .iter()
+            .map(|piece| (piece.info.start_line, piece.info.end_line))
+            .collect();
+        assert_eq!(
+            ranges,
+            vec![(1, 69), (70, 70), (70, 70), (70, 70), (71, 100)]
+        );
+
+        let long_chunks: Vec<&PieceInput> = output
+            .pieces
+            .iter()
+            .filter(|piece| piece.info.start_line == 70 && piece.info.end_line == 70)
+            .collect();
+        assert_eq!(long_chunks.len(), 3);
+        assert_eq!(
+            long_chunks
+                .iter()
+                .map(|piece| piece.code.len())
+                .collect::<Vec<_>>(),
+            vec![7_000, 7_000, 6_000]
         );
     }
 }

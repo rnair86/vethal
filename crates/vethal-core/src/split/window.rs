@@ -30,16 +30,19 @@ pub(crate) fn split_windows(
     let mut start = 0;
     while start < normalized_lines.len() {
         let end = (start + WINDOW_LINES).min(normalized_lines.len());
-        let offset = u32::try_from(start).expect("line offset fits u32");
-        let length = u32::try_from(end - start).expect("window length fits u32");
-        let start_line = start_line_1based
-            .checked_add(offset)
-            .expect("line number fits u32");
-        let end_line = start_line
-            .checked_add(length - 1)
-            .expect("line number fits u32");
-        let code = normalized_lines[start..end].join("\n");
-        pieces.push(window_piece(rel_path, code, start_line, end_line, language));
+        let window_lines = &normalized_lines[start..end];
+        if !window_lines.iter().all(|line| line.trim().is_empty()) {
+            let offset = u32::try_from(start).expect("line offset fits u32");
+            let length = u32::try_from(end - start).expect("window length fits u32");
+            let start_line = start_line_1based
+                .checked_add(offset)
+                .expect("line number fits u32");
+            let end_line = start_line
+                .checked_add(length - 1)
+                .expect("line number fits u32");
+            let code = window_lines.join("\n");
+            pieces.push(window_piece(rel_path, code, start_line, end_line, language));
+        }
         if end == normalized_lines.len() {
             break;
         }
@@ -153,6 +156,23 @@ mod tests {
             ranges_for(211),
             vec![(1, 80), (66, 145), (131, 210), (196, 211)]
         );
+    }
+
+    #[test]
+    fn windows_skip_blank_windows_inside_non_blank_input() {
+        let mut owned = vec![String::new(); 160];
+        owned[0] = "first".to_string();
+        owned[159] = "last".to_string();
+        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+
+        let pieces = split_windows("notes.txt", &lines, 1, None);
+
+        let ranges: Vec<(u32, u32)> = pieces
+            .iter()
+            .map(|piece| (piece.info.start_line, piece.info.end_line))
+            .collect();
+        assert_eq!(ranges, vec![(1, 80), (131, 160)]);
+        assert!(pieces.iter().all(|piece| !piece.code.trim().is_empty()));
     }
 
     #[test]

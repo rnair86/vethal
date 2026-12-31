@@ -20,8 +20,10 @@ pub fn estimate_tokens(byte_len: usize, language: Option<Language>) -> u32 {
 /// Builds the searchable text for one Piece from its path, names, and code.
 ///
 /// Whole inputs are kept intact first, followed by deduplicated lowercased
-/// sub-words split on camelCase, PascalCase, acronym, digit, and underscore
-/// boundaries. Every input and the result are NFC-normalized.
+/// sub-words split on camelCase, PascalCase, acronym, underscore, and
+/// digit-before-uppercase boundaries. Digits otherwise stay attached to the
+/// preceding word so names such as `sha256` and `utf8` remain intact. Every
+/// input and the result are NFC-normalized.
 pub fn tokenize_search_words(
     rel_path: &str,
     symbol_name: Option<&str>,
@@ -95,8 +97,15 @@ fn push_identifier_parts(identifier: &str, seen: &mut HashSet<String>, words: &m
     for segment in identifier.split('_').filter(|segment| !segment.is_empty()) {
         split_segment(segment, &mut parts);
     }
-    if parts.len() <= 1 {
+    if parts.is_empty() {
         return;
+    }
+    if parts.len() == 1 {
+        let lower_part = normalize::nfc(&parts[0].to_lowercase());
+        let lower_identifier = normalize::nfc(&identifier.to_lowercase());
+        if lower_part == lower_identifier {
+            return;
+        }
     }
     for part in parts {
         let lower = normalize::nfc(&part.to_lowercase());
@@ -126,10 +135,7 @@ fn split_segment<'a>(segment: &'a str, parts: &mut Vec<&'a str>) {
 }
 
 fn is_subword_boundary(previous: char, current: char, next: Option<char>) -> bool {
-    if previous.is_numeric() != current.is_numeric() {
-        return true;
-    }
-    if previous.is_lowercase() && current.is_uppercase() {
+    if (previous.is_lowercase() || previous.is_numeric()) && current.is_uppercase() {
         return true;
     }
     previous.is_uppercase() && current.is_uppercase() && next.is_some_and(char::is_lowercase)
@@ -195,7 +201,7 @@ mod tests {
         );
         assert_eq!(
             tokenize_search_words("", None, None, "foo2Bar"),
-            "foo2Bar foo 2 bar"
+            "foo2Bar foo2 bar"
         );
         assert_eq!(
             tokenize_search_words("", None, None, "Gr\u{00f6}\u{00df}e"),
@@ -205,6 +211,33 @@ mod tests {
             tokenize_search_words("", None, None, "caf\u{00e9}_au_lait"),
             "caf\u{00e9}_au_lait caf\u{00e9} au lait"
         );
+    }
+
+    #[test]
+    fn tokenizer_splits_underscore_edges_and_keeps_digits_with_words() {
+        assert_eq!(
+            tokenize_search_words("", None, None, "_handler"),
+            "_handler handler"
+        );
+        assert_eq!(
+            tokenize_search_words("", None, None, "__init__"),
+            "__init__ init"
+        );
+        assert_eq!(tokenize_search_words("", None, None, "type_"), "type_ type");
+        assert_eq!(
+            tokenize_search_words("", None, None, "sha256_hash"),
+            "sha256_hash sha256 hash"
+        );
+        assert_eq!(
+            tokenize_search_words("", None, None, "Utf8Error"),
+            "Utf8Error utf8 error"
+        );
+        assert_eq!(
+            tokenize_search_words("", None, None, "sha256Hash"),
+            "sha256Hash sha256 hash"
+        );
+        assert_eq!(tokenize_search_words("", None, None, "_"), "_");
+        assert_eq!(tokenize_search_words("", None, None, "handler"), "handler");
     }
 
     #[test]

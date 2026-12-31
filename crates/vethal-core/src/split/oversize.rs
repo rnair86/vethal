@@ -14,7 +14,7 @@ const PART_WINDOW_LINES: usize = 80;
 const PART_OVERLAP_LINES: usize = 15;
 const PART_OVERLAP_BYTES: usize = 1_000;
 
-struct Segment {
+struct PartSpan {
     start_index: usize,
     end_index: usize,
     code: String,
@@ -32,30 +32,30 @@ pub(crate) fn split_oversize(piece: PieceInput, language: Option<Language>) -> V
         return vec![piece];
     }
 
-    let segments = split_segments(&lines);
-    let part_count = u32::try_from(segments.len()).expect("part count fits u32");
+    let spans = split_parts(&lines);
+    let part_count = u32::try_from(spans.len()).expect("part count fits u32");
     let original_info = piece.info;
-    segments
+    spans
         .into_iter()
         .enumerate()
-        .map(|(index, segment)| {
+        .map(|(index, span)| {
             let part_number = u32::try_from(index + 1).expect("part number fits u32");
-            build_part(&original_info, segment, part_number, part_count, language)
+            build_part(&original_info, span, part_number, part_count, language)
         })
         .collect()
 }
 
-fn split_segments(lines: &[&str]) -> Vec<Segment> {
+fn split_parts(lines: &[&str]) -> Vec<PartSpan> {
     let Some(last_index) = lines.len().checked_sub(1) else {
         return Vec::new();
     };
 
-    let mut segments = Vec::new();
+    let mut parts = Vec::new();
     let mut start = 0usize;
     loop {
         if lines[start].len() > MAX_PIECE_BYTES {
             for (chunk_start, chunk_end) in utf8_chunks(lines[start], MAX_PIECE_BYTES) {
-                segments.push(Segment {
+                parts.push(PartSpan {
                     start_index: start,
                     end_index: start,
                     code: lines[start][chunk_start..chunk_end].to_string(),
@@ -79,7 +79,7 @@ fn split_segments(lines: &[&str]) -> Vec<Segment> {
             end += 1;
             bytes = candidate;
         }
-        segments.push(Segment {
+        parts.push(PartSpan {
             start_index: start,
             end_index: end,
             code: lines[start..=end].join("\n"),
@@ -88,6 +88,9 @@ fn split_segments(lines: &[&str]) -> Vec<Segment> {
             break;
         }
 
+        // Canonical Q8 overlap is capped at 15 lines / 1,000 bytes. Also
+        // require the next part to include at least one new line, so a
+        // near-7,000-byte next line cannot produce an overlap-only subset part.
         let window_len = end - start + 1;
         let max_overlap = (window_len - 1).min(PART_OVERLAP_LINES);
         let next_line_len = lines[end + 1].len();
@@ -107,7 +110,7 @@ fn split_segments(lines: &[&str]) -> Vec<Segment> {
         }
         start = end - overlap + 1;
     }
-    segments
+    parts
 }
 
 fn line_slice_byte_len(lines: &[&str], start: usize, end: usize) -> usize {
@@ -134,13 +137,13 @@ fn utf8_chunks(line: &str, max_bytes: usize) -> Vec<(usize, usize)> {
 
 fn build_part(
     original: &PieceInfo,
-    segment: Segment,
+    span: PartSpan,
     part: u32,
     part_count: u32,
     language: Option<Language>,
 ) -> PieceInput {
-    let start_offset = u32::try_from(segment.start_index).expect("line offset fits u32");
-    let end_offset = u32::try_from(segment.end_index).expect("line offset fits u32");
+    let start_offset = u32::try_from(span.start_index).expect("line offset fits u32");
+    let end_offset = u32::try_from(span.end_index).expect("line offset fits u32");
     let mut info = original.clone();
     info.start_line = original
         .start_line
@@ -152,16 +155,16 @@ fn build_part(
         .expect("line number fits u32");
     info.part = Some(part);
     info.part_count = Some(part_count);
-    info.token_count = estimate_tokens(segment.code.len(), language);
+    info.token_count = estimate_tokens(span.code.len(), language);
     let tokenized_code = tokenize_search_words(
         &info.rel_path,
         info.symbol_name.as_deref(),
         info.trait_name.as_deref(),
-        &segment.code,
+        &span.code,
     );
     PieceInput {
         info,
-        code: segment.code,
+        code: span.code,
         tokenized_code,
     }
 }
