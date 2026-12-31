@@ -441,4 +441,39 @@ fn split_file_handles_multiline_comments_after_macro_braces() {
             .map(|piece| piece.code.as_str())
             .collect::<Vec<_>>()
     );
+
+    let long_comment =
+        "m! {\n    pub fn f() {}\n} /* note\n line two\n line three\n line four */\n";
+    let output = split_file("src/macro_long_multiline_comment.rs", long_comment);
+    assert_eq!(output.pieces.len(), 1);
+    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+
+    let nested_comment =
+        "m! {\n    pub fn f() {}\n} /* outer /* inner */ still outer\n next line */\n";
+    let output = split_file("src/macro_nested_multiline_comment.rs", nested_comment);
+    assert_eq!(output.pieces.len(), 1);
+    assert_eq!(output.pieces[0].info.symbol_name.as_deref(), Some("f"));
+
+    let nested_then_code = "m! {\n    pub fn f() {}\n} /* outer /* inner */ still outer\n next */ const FLAG: bool = true;\n";
+    let output = split_file("src/macro_nested_comment_then_code.rs", nested_then_code);
+    assert!(
+        output
+            .pieces
+            .iter()
+            .any(|piece| piece.info.symbol_name.as_deref() == Some("f")),
+        "missing extracted function for nested comment case"
+    );
+    assert!(
+        output
+            .pieces
+            .iter()
+            .any(|piece| piece.info.symbol_name.is_none()
+                && piece.code.contains("const FLAG: bool = true;")),
+        "code after nested comment terminator was dropped: {:?}",
+        output
+            .pieces
+            .iter()
+            .map(|piece| piece.code.as_str())
+            .collect::<Vec<_>>()
+    );
 }
