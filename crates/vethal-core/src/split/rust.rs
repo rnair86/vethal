@@ -584,7 +584,9 @@ impl<'a> RustSplitter<'a> {
         if all_comments {
             let mut segment = Vec::new();
             for &line_no in current.iter() {
-                if self.lines[line_no - 1].trim().is_empty() {
+                let blank_separator = self.lines[line_no - 1].trim().is_empty()
+                    && !self.comment_lines.get(line_no).copied().unwrap_or(false);
+                if blank_separator {
                     self.push_comment_segment(&mut segment, result);
                 } else {
                     segment.push(line_no);
@@ -1485,7 +1487,7 @@ pub fn ok_after() -> i32 {
     fn split_file_attaches_docs_and_attributes_to_long_constants() {
         let source = "\
 /// Lookup table.
-#[allow(dead_code)]
+#[cfg(test)]
 pub const TABLE: [u32; 10] = [
     1,
     2,
@@ -1661,6 +1663,51 @@ pub fn after() -> u32 {
             output.pieces[0].code,
             "// keep one\n// keep two\n// keep three"
         );
+    }
+
+    #[test]
+    fn split_file_keeps_block_comments_with_internal_blank_lines() {
+        let source = "\
+/*
+ * docs line.
+
+ * more
+ */
+
+pub fn a() {}
+
+/*!
+ * inner docs.
+
+ * more
+ */
+pub fn b() {}
+";
+        let output = split_file("src/block_comments.rs", source);
+        let summary: Vec<Row<'_>> = output
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.info.symbol_name.as_deref(),
+                    piece.info.chunk_kind.as_str(),
+                    piece.info.start_line,
+                    piece.info.end_line,
+                    piece.info.def_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (None, "block", 1, 5, None),
+                (Some("a"), "function", 7, 7, Some(7)),
+                (None, "block", 9, 13, None),
+                (Some("b"), "function", 14, 14, Some(14)),
+            ]
+        );
+        assert_eq!(output.pieces[0].code, "/*\n * docs line.\n\n * more\n */");
+        assert_eq!(output.pieces[2].code, "/*!\n * inner docs.\n\n * more\n */");
     }
 
     #[test]
