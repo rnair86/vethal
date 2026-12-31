@@ -1039,6 +1039,27 @@ fn split_file_attaches_doc_comment_to_same_line_attribute() {
 }
 
 #[test]
+fn split_file_attaches_block_doc_after_same_line_attribute() {
+    let source = "\
+#[inline] /** Builds a value. */
+pub fn build() -> u32 {
+    1
+}
+";
+    let output = split_file("src/attr_then_doc.rs", source);
+    assert_eq!(output.pieces.len(), 1);
+    let piece = &output.pieces[0];
+    assert_eq!(piece.info.symbol_name.as_deref(), Some("build"));
+    assert_eq!(piece.info.start_line, 1);
+    assert_eq!(piece.info.end_line, 4);
+    assert_eq!(piece.info.def_line, Some(2));
+    assert_eq!(
+        piece.code,
+        "#[inline] /** Builds a value. */\npub fn build() -> u32 {\n    1\n}"
+    );
+}
+
+#[test]
 fn split_file_does_not_attach_trailing_comments_to_the_next_definition() {
     for second_line_comment in [false, true] {
         let trailing = if second_line_comment {
