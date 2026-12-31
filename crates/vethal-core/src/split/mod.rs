@@ -6,6 +6,7 @@ use crate::domain::PieceInput;
 
 mod normalize;
 mod oversize;
+mod rust;
 mod tokens;
 mod window;
 
@@ -49,24 +50,45 @@ pub struct SplitOutput {
 
 /// Splits one source file into indexed Pieces ready for `IndexStore::replace_file`.
 ///
-/// Strips a leading UTF-8 BOM and normalizes `\r\n` and `\r` to `\n`. Fallback
-/// 80-line/15-line-overlap windows are emitted until structural Rust parsing
-/// lands, and oversized Pieces are split into numbered parts. Duplicate or
-/// contained parts from adjacent overlapping windows are removed, then each
-/// window's surviving parts are renumbered `1..=m` with `part_count = m`.
-/// Empty and whitespace-only files return no Pieces.
+/// Strips a leading UTF-8 BOM and normalizes `\r\n` and `\r` to `\n`. Rust files
+/// use the structural `tree-sitter-rust` splitter, falling back to 80-line
+/// windows for syntax-error gaps or unparseable input; other files use fallback
+/// 80-line/15-line-overlap windows. Oversized Pieces are split into numbered
+/// parts. Duplicate or contained parts from adjacent overlapping windows are
+/// removed, then each window's surviving parts are renumbered `1..=m` with
+/// `part_count = m`. Empty and whitespace-only files return no Pieces.
 pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
     let language = Language::from_path(rel_path);
     let normalized = normalize::normalize_source(source);
     let line_index = normalize::LineIndex::new(&normalized);
     let lines = line_index.lines(&normalized);
 
+    if language == Some(Language::Rust) {
+        return SplitOutput {
+            language,
+            pieces: rust::split_rust(rel_path, &normalized, &lines, line_index.line_starts()),
+        };
+    }
+
+    let window_pieces = window::split_windows(rel_path, &lines, 1, language);
+    SplitOutput {
+        language,
+        pieces: assemble_window_pieces(window_pieces, language),
+    }
+}
+
+/// Oversizes and de-duplicates overlapping fallback-window Pieces, then
+/// renumbers surviving parts per window.
+pub(crate) fn assemble_window_pieces(
+    window_pieces: Vec<PieceInput>,
+    language: Option<Language>,
+) -> Vec<PieceInput> {
     let mut kept_by_window: Vec<Vec<PieceInput>> = Vec::new();
     let mut window_was_split: Vec<bool> = Vec::new();
     let mut seen_in_earlier_windows = HashSet::new();
     let mut previous_window: Option<usize> = None;
 
-    for window_piece in window::split_windows(rel_path, &lines, 1, language) {
+    for window_piece in window_pieces {
         let window_parts = oversize::split_oversize(window_piece, language);
         let was_split = window_parts.iter().any(|piece| piece.info.part.is_some());
         let mut current = Vec::new();
@@ -116,7 +138,7 @@ pub fn split_file(rel_path: &str, source: &str) -> SplitOutput {
             pieces.extend(window_parts);
         }
     }
-    SplitOutput { language, pieces }
+    pieces
 }
 
 fn strictly_contains(outer: &PieceInput, inner: &PieceInput) -> bool {
@@ -183,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn split_file_detects_rust_and_still_uses_fallback_windows_temporarily() {
+    fn split_file_routes_rust_parse_errors_to_fallback_windows() {
         let source = numbered_lines(90).join("\n") + "\n";
         let output = split_file("src/lib.rs", &source);
 

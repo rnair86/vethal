@@ -74,6 +74,11 @@ impl LineIndex {
         self.starts.len()
     }
 
+    /// Byte offset of the start of each line in normalized text.
+    pub(crate) fn line_starts(&self) -> &[usize] {
+        &self.starts
+    }
+
     /// Returns the text of one 1-based line, without its trailing newline.
     pub(crate) fn line_slice<'a>(&self, text: &'a str, line_1based: usize) -> Option<&'a str> {
         let index = line_1based.checked_sub(1)?;
@@ -206,11 +211,19 @@ mod tests {
 
         let lone_cr = split_file("src/lib.rs", "\u{FEFF}fn a() {}\rfn b() {}\r\n");
         assert_eq!(lone_cr.language, Some(Language::Rust));
-        assert_eq!(lone_cr.pieces.len(), 1);
+        assert_eq!(lone_cr.pieces.len(), 2);
         assert_eq!(lone_cr.pieces[0].info.start_line, 1);
-        assert_eq!(lone_cr.pieces[0].info.end_line, 2);
-        assert_eq!(lone_cr.pieces[0].code, "fn a() {}\nfn b() {}");
-        assert!(!lone_cr.pieces[0].code.contains('\r'));
+        assert_eq!(lone_cr.pieces[0].info.end_line, 1);
+        assert_eq!(lone_cr.pieces[0].code, "fn a() {}");
+        assert_eq!(lone_cr.pieces[1].info.start_line, 2);
+        assert_eq!(lone_cr.pieces[1].info.end_line, 2);
+        assert_eq!(lone_cr.pieces[1].code, "fn b() {}");
+        assert!(
+            lone_cr
+                .pieces
+                .iter()
+                .all(|piece| !piece.code.contains('\r'))
+        );
     }
 
     #[test]
