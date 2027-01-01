@@ -1,6 +1,9 @@
 //! Vethal command-line entry point.
 
 mod data_dir;
+// Wired into `sync` and `serve` in later milestones; expect is limited to non-test builds.
+#[cfg_attr(not(test), expect(dead_code))]
+mod git_project;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
