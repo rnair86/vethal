@@ -1,0 +1,39 @@
+   Compiling vethal-core v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-27-sync\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.11s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 25 tests
+test sync::tests::sync_error_display_and_conversion ... ok
+test sync::tests::binary_and_invalid_utf8_files_are_skipped ... ok
+test sync::tests::missing_candidate_without_stored_record_is_skipped ... ok
+test sync::tests::refresh_paths_empty_list_is_a_noop ... ok
+test sync::tests::path_skip_rules_remove_existing_and_reject_new_files ... ok
+test sync::tests::matching_size_and_mtime_skips_reads_and_reports_unchanged ... ok
+test sync::tests::refresh_paths_adds_new_file_and_skips_rewrite_when_hash_matches ... ok
+test sync::tests::force_hashes_unchanged_file_and_skips_rewrite ... ok
+test sync::tests::stored_file_excluded_from_walk_is_removed_without_skipped_count ... ok
+test sync::tests::mtime_change_with_identical_bytes_is_unchanged_without_rewrite ... ok
+test sync::tests::force_detects_content_change_even_when_size_and_mtime_match ... ok
+test sync::tests::first_sync_indexes_raw_bytes_and_reports_added ... ok
+test sync::tests::size_change_with_same_mtime_triggers_read_and_update ... ok
+test sync::tests::deleted_between_walk_and_read_removes_indexed_file ... ok
+test sync::tests::changed_file_replaces_record_and_pieces ... ok
+test sync::tests::peer_saved_same_content_before_lock_is_unchanged ... ok
+test sync::tests::stored_files_missing_from_walk_are_removed ... ok
+test sync::tests::refresh_paths_deduplicates_paths_and_updates_changed_file ... ok
+test sync::tests::sync_project_propagates_store_and_source_errors ... ok
+test sync::tests::case_only_rename_removes_old_casing ... ok
+test sync::tests::refresh_paths_removes_deleted_skipped_and_excluded_paths ... ok
+test sync::tests::post_lock_reread_uses_disk_bytes_not_walk_metadata ... ok
+test sync::tests::file_grown_past_size_limit_is_removed_and_counted_skipped ... ok
+test sync::tests::peer_saved_different_content_is_replaced_and_counted_updated ... ok
+test sync::tests::refresh_paths_propagates_source_and_store_errors ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.01s
+
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/64f5d815b163a4a5\out\rust_splitter_fixtures-64f5d815b163a4a5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
