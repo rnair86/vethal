@@ -1,6 +1,7 @@
 //! Vethal command-line entry point.
 
 mod data_dir;
+pub mod git_project;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
