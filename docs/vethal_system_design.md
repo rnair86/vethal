@@ -147,12 +147,16 @@ flowchart TD
 
 | Crate | Responsibility | Forbidden Dependencies |
 |---|---|---|
-| `vethal-core` | Domain types (`FileRecord`, `Piece`, `PieceInfo`, `Scope`, `NameSearchResult`), splitting, tokenization, ranking logic, token budget packing, sync orchestration, `IndexStore` trait, future `Embedder` trait | SQLite, `rusqlite`, MCP/`rmcp`, ONNX, Ollama, `notify` |
-| `vethal-sqlite` | `IndexStore` implementation, SQLite DDL, FTS5/trigram queries, writer/reader connection management, versioned rebuild recovery | MCP/`rmcp`, model libraries |
-| `vethal-watcher` | Filesystem watching (`notify`), debounce, passing changed paths on | SQLite, MCP/`rmcp`, model libraries |
+| `vethal-core` | Domain types (`FileRecord`, `Piece`, `PieceInfo`, `Scope`, `NameSearchResult`), splitting, tokenization, ranking logic, token budget packing, sync orchestration, `IndexStore` trait, future `Embedder` trait | SQLite, `rusqlite`, MCP/`rmcp`, Tokio, ONNX, Ollama, `notify` |
+| `vethal-sqlite` | `IndexStore` implementation, SQLite DDL, FTS5/trigram queries, writer/reader connection management, versioned rebuild recovery | MCP/`rmcp`, Tokio, model libraries |
+| `vethal-watcher` | Filesystem watching (`notify`), debounce, passing changed paths on | SQLite, MCP/`rmcp`, Tokio, model libraries |
 | `vethal-mcp` | MCP `stdio` server (`rmcp`), tool definitions and replies | SQLite, `notify`, model libraries |
 | `vethal` | CLI (`clap`), project/worktree resolution, file walking, CWD relocation, OS sync lock, adapter wiring | Direct SQL queries (must go through `IndexStore`) |
 | `vethal-local` *(Phase 3)* | `Embedder` implementation using local ONNX Runtime (`fastembed` / DirectML), model download verification, vector file management | MCP/`rmcp`, SQLite |
+
+**Async stays inside `vethal-mcp` (Decided 2027-01-01; not built yet, so unproven here).** `rmcp` is async and runs on Tokio, so `vethal-mcp` owns the Tokio runtime. Every other crate stays ordinary blocking Rust, with no `async` functions in their interfaces, including `IndexStore`. SQLite calls, file reads and parsing block anyway, so async would not make them faster.
+
+MCP tools call core through Tokio's `spawn_blocking`, so a slow sync or a wait for a lock does not stall the server's async threads. Once started, a `spawn_blocking` call cannot be aborted: if a client cancels a request, work already running in core still finishes.
 
 ### 4.2 Core Storage Interface (`IndexStore`) (Proposed, Unproven)
 
@@ -720,3 +724,4 @@ Test indexes must be created under Cargo's `target/` directory so tests never po
 - **2026-12-28:** Added changed-piece saving (Section 5.4) and raised bundled SQLite to 3.54 or newer (via `rusqlite` 0.41 or newer) so FTS5 BM25 totals stay correct after deletes.
 - **2026-12-29:** Added `.tsx`, `.js`, `.jsx`, and `.svelte` script splitting to Milestone 2.1 (decided, untested).
 - **2026-12-30:** Decided to use SQLite normal automatic checkpoints and never issue manual `wal_checkpoint`; updated R3, R22, Section 5.3, Milestone 1.1, and the risks table. Historical checkpoint-in-parent benchmark evidence is preserved under `experiments/sqlite-contention/`.
+- **2027-01-01:** Decided that async (Tokio) stays inside `vethal-mcp` and MCP tools call core through `spawn_blocking` (Section 4.1).
