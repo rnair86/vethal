@@ -71,9 +71,22 @@ impl SyncLock {
     /// Acquires the exclusive lock, retrying with 10-20 ms jittered backoff
     /// until `timeout` elapses.
     pub fn acquire(path: &Path, timeout: Duration) -> Result<Self, LockError> {
+        let mut jitter = SplitMix64::seeded();
+        Self::acquire_with(path, timeout, || jitter.next_retry_delay(), thread::sleep)
+    }
+
+    fn acquire_with<F, S>(
+        path: &Path,
+        timeout: Duration,
+        mut next_delay: F,
+        mut sleep: S,
+    ) -> Result<Self, LockError>
+    where
+        F: FnMut() -> Duration,
+        S: FnMut(Duration),
+    {
         let file = open_lock_file(path)?;
         let deadline = Instant::now().checked_add(timeout);
-        let mut jitter = SplitMix64::seeded();
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Self { file }),
@@ -85,11 +98,16 @@ impl SyncLock {
                                 return Err(LockError::Busy);
                             }
                             let remaining = deadline.saturating_duration_since(now);
-                            jitter.next_retry_delay().min(remaining)
+                            next_delay().min(remaining)
                         }
-                        None => jitter.next_retry_delay(),
+                        None => next_delay(),
                     };
-                    thread::sleep(sleep_for);
+                    sleep(sleep_for);
+                    if let Some(deadline) = deadline
+                        && Instant::now() >= deadline
+                    {
+                        return Err(LockError::Busy);
+                    }
                 }
                 Err(TryLockError::Error(error)) => return Err(LockError::Io(error)),
             }
@@ -241,8 +259,8 @@ mod tests {
             "expected Busy on timeout, got {timed_out:?}"
         );
         assert!(
-            elapsed >= Duration::from_millis(100),
-            "acquire returned too early: {elapsed:?}"
+            elapsed >= Duration::from_millis(120),
+            "acquire returned before 120 ms timeout: {elapsed:?}"
         );
         assert!(
             elapsed < Duration::from_millis(500),
@@ -253,10 +271,65 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
             drop(held);
         });
+        let wait_started = Instant::now();
         let acquired = SyncLock::acquire(&lock_path, Duration::from_secs(2))
             .expect("acquire after concurrent release");
+        assert!(
+            wait_started.elapsed() < Duration::from_secs(1),
+            "acquire waited too long after release: {:?}",
+            wait_started.elapsed()
+        );
         drop(acquired);
         releaser.join().expect("releaser thread");
+    }
+
+    #[test]
+    fn acquire_loop_uses_jittered_delays_and_clamps_final_sleep() {
+        let dir = TestDir::new("acquire-loop-jitter-clamp");
+        let lock_path = dir.lock_path();
+        let held = SyncLock::try_acquire(&lock_path).expect("hold lock");
+
+        let mut prng = SplitMix64::seeded();
+        let mut sleeps = Vec::new();
+        let started = Instant::now();
+        let result = SyncLock::acquire_with(
+            &lock_path,
+            Duration::from_millis(120),
+            || prng.next_retry_delay(),
+            |delay| {
+                sleeps.push(delay);
+                thread::sleep(delay);
+            },
+        );
+        let elapsed = started.elapsed();
+
+        assert!(matches!(result, Err(LockError::Busy)));
+        assert!(
+            elapsed >= Duration::from_millis(120),
+            "acquire returned before 120 ms timeout: {elapsed:?}"
+        );
+        assert!(
+            sleeps.len() >= 3,
+            "expected multiple retry sleeps over 120 ms, got {sleeps:?}"
+        );
+        for &delay in &sleeps[..sleeps.len() - 1] {
+            assert!(
+                (Duration::from_millis(10)..=Duration::from_millis(20)).contains(&delay),
+                "non-final retry sleep {delay:?} outside [10ms, 20ms]: {sleeps:?}"
+            );
+        }
+        let last = *sleeps.last().expect("at least one sleep");
+        assert!(
+            last <= Duration::from_millis(20),
+            "final retry sleep {last:?} exceeded 20 ms cap: {sleeps:?}"
+        );
+        let distinct: BTreeSet<Duration> = sleeps[..sleeps.len() - 1].iter().copied().collect();
+        assert!(
+            distinct.len() >= 2,
+            "expected jittered retry sleeps to vary, got {sleeps:?}"
+        );
+        eprintln!("AC2 contended sleeps={sleeps:?} elapsed={elapsed:?}");
+        drop(held);
     }
 
     #[test]
@@ -355,9 +428,15 @@ mod tests {
         );
         holder.wait_for_ready(&ready, Duration::from_secs(10));
 
+        let try_started = Instant::now();
         assert!(
             matches!(SyncLock::try_acquire(&lock_path), Err(LockError::Busy)),
             "try_acquire must report Busy while child process holds lock"
+        );
+        assert!(
+            try_started.elapsed() < Duration::from_millis(50),
+            "try_acquire blocked under child contention: {:?}",
+            try_started.elapsed()
         );
         let started = Instant::now();
         assert!(
@@ -367,10 +446,10 @@ mod tests {
             ),
             "acquire must time out as Busy while child process holds lock"
         );
+        let elapsed = started.elapsed();
         assert!(
-            started.elapsed() >= Duration::from_millis(100),
-            "acquire returned before timeout: {:?}",
-            started.elapsed()
+            elapsed >= Duration::from_millis(120),
+            "acquire returned before 120 ms timeout: {elapsed:?}"
         );
 
         let stop_for_thread = stop.clone();
@@ -379,8 +458,14 @@ mod tests {
             fs::write(&stop_for_thread, b"release").expect("signal child lock holder to stop");
         });
 
+        let wait_started = Instant::now();
         let acquired = SyncLock::acquire(&lock_path, Duration::from_secs(5))
             .expect("acquire succeeds once child process releases lock");
+        assert!(
+            wait_started.elapsed() < Duration::from_secs(2),
+            "acquire did not wake promptly after child release: {:?}",
+            wait_started.elapsed()
+        );
         drop(acquired);
         releaser.join().expect("releaser thread");
         holder.wait_for_success(Duration::from_secs(10));
@@ -398,7 +483,8 @@ mod tests {
                 let stop = env_path("VETHAL_LOCK_STOP");
                 let held = SyncLock::try_acquire(&target).expect("child acquire sync lock");
                 fs::write(&ready, b"ready").expect("write child ready marker");
-                while !stop.exists() {
+                let helper_deadline = Instant::now() + Duration::from_secs(30);
+                while !stop.exists() && Instant::now() < helper_deadline {
                     thread::sleep(Duration::from_millis(5));
                 }
                 drop(held);
