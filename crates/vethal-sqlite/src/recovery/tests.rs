@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Instant;
 
 use rusqlite::{Connection, params};
 use vethal_core::domain::{FileRecord, PieceInfo, PieceInput, Scope};
@@ -785,10 +786,9 @@ fn recovery_rejects_dangling_next_index_symlink_without_creating_target() {
 fn sync_lock_times_out_as_busy_and_retries_after_release() {
     let dir = TestDir::new("vethal-sqlite-recovery-unit", "lock");
     let lock_path = dir.lock_path();
-    let held =
-        SyncLock::acquire_with_timeout(&lock_path, Duration::from_secs(1)).expect("first lock");
+    let held = SyncLock::acquire(&lock_path, Duration::from_secs(1)).expect("first lock");
     let started = Instant::now();
-    let result = SyncLock::acquire_with_timeout(&lock_path, Duration::from_millis(40));
+    let result = SyncLock::acquire(&lock_path, Duration::from_millis(40)).map_err(map_lock_error);
     assert!(matches!(result, Err(StoreError::Busy)), "got {result:?}");
     assert!(started.elapsed() >= Duration::from_millis(30));
 
@@ -796,8 +796,8 @@ fn sync_lock_times_out_as_busy_and_retries_after_release() {
         thread::sleep(Duration::from_millis(60));
         drop(held);
     });
-    let second = SyncLock::acquire_with_timeout(&lock_path, Duration::from_secs(2))
-        .expect("acquire after release");
+    let second =
+        SyncLock::acquire(&lock_path, Duration::from_secs(2)).expect("acquire after release");
     drop(second);
     releaser.join().expect("releaser thread");
 }
@@ -808,8 +808,7 @@ fn recovery_waits_for_the_sync_lock_before_creating_a_sequence() {
     let corrupt = b"corrupt while locked".to_vec();
     fs::write(dir.db_path(), &corrupt).unwrap();
     let lock_path = dir.lock_path();
-    let held =
-        SyncLock::acquire_with_timeout(&lock_path, Duration::from_secs(1)).expect("hold sync lock");
+    let held = SyncLock::acquire(&lock_path, Duration::from_secs(1)).expect("hold sync lock");
     let project_dir = dir.path().to_path_buf();
     let lock_for_thread = lock_path.clone();
     let (sender, receiver) = mpsc::channel();

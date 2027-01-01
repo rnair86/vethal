@@ -2,6 +2,7 @@
 
 pub mod domain;
 pub mod error;
+pub mod lock;
 pub mod paths;
 pub mod query;
 pub mod split;
