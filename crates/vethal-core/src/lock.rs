@@ -329,6 +329,28 @@ mod tests {
             "expected jittered retry sleeps to vary, got {sleeps:?}"
         );
         eprintln!("AC2 contended sleeps={sleeps:?} elapsed={elapsed:?}");
+
+        let mut clamped_sleeps = Vec::new();
+        let clamped_result = SyncLock::acquire_with(
+            &lock_path,
+            Duration::from_millis(5),
+            || Duration::from_millis(20),
+            |delay| {
+                clamped_sleeps.push(delay);
+                thread::sleep(delay);
+            },
+        );
+        assert!(matches!(clamped_result, Err(LockError::Busy)));
+        assert!(
+            !clamped_sleeps.is_empty(),
+            "expected at least one clamped sleep for 5 ms timeout"
+        );
+        for &delay in &clamped_sleeps {
+            assert!(
+                delay <= Duration::from_millis(5),
+                "expected sleep clamped to 5 ms remaining budget, got {clamped_sleeps:?}"
+            );
+        }
         drop(held);
     }
 
