@@ -25,9 +25,9 @@ pub struct WalkedFile {
 pub struct DiskFile {
     /// Project-relative path using forward slashes.
     pub rel_path: String,
-    /// File size in bytes observed with the bytes.
+    /// File size in bytes captured from the same file state as `bytes`.
     pub size: u64,
-    /// Modification time in nanoseconds since the Unix epoch.
+    /// Modification time in nanoseconds since the Unix epoch captured with `bytes`.
     pub mtime_ns: i64,
     /// Raw file bytes as read from disk.
     pub bytes: Vec<u8>,
@@ -41,7 +41,11 @@ pub trait ProjectSource: Send + Sync {
     /// Re-read one candidate's current metadata and bytes.
     ///
     /// Returns `Ok(None)` when the file disappeared, became skipped, or is no
-    /// longer readable as a candidate.
+    /// longer readable as a candidate. The returned [`DiskFile::rel_path`] must
+    /// equal `rel_path`; if the path no longer exists under that spelling,
+    /// return `Ok(None)`. Metadata must describe the same file state as the
+    /// returned bytes (capture before reading, or re-check after) so a racing
+    /// edit causes another sync rather than a false `size`/`mtime_ns` fast skip.
     fn read_candidate(&self, rel_path: &str) -> Result<Option<DiskFile>, SyncError>;
 }
 
@@ -884,6 +888,36 @@ mod tests {
             .pieces
         );
         assert!(pieces.iter().all(|piece| !piece.code.contains("// old")));
+    }
+
+    #[test]
+    fn size_change_with_same_mtime_triggers_read_and_update() {
+        let dir = TestDir::new("size-only-change");
+        let lock = acquire_lock(&dir);
+        let store = MemoryStore::default();
+        store.seed_indexed("src/lib.rs", ONE_FN_BYTES, 12, 100, 1);
+        let mut source = MemorySource::new();
+        source.walk("src/lib.rs", V3_BYTES.len() as u64, 100);
+        source.disk("src/lib.rs", V3_BYTES, 100);
+        store.calls.reset();
+
+        let report = sync_project(&lock, &store, &source, SyncOptions::default(), 555)
+            .expect("size-only change sync succeeds");
+
+        assert_eq!(
+            report,
+            SyncReport {
+                updated: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(source.read_calls(), vec!["src/lib.rs"]);
+        assert_eq!(store.calls.replace(), 1);
+        let record = store.stored_record("src/lib.rs").expect("record stored");
+        assert_eq!(record.sha256, V3_SHA256);
+        assert_eq!(record.size, V3_BYTES.len() as u64);
+        assert_eq!(record.mtime_ns, 100);
+        assert_eq!(record.indexed_at, 555);
     }
 
     #[test]
