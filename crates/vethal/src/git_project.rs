@@ -9,6 +9,26 @@ use vethal_core::paths::{canonical_project_path, project_key_from_canonical_path
 
 type GitRunner<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<String, String>;
 
+const GIT_LOCATION_ENV_VARS: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_REFS_PREFIX",
+    "GIT_ABSENT_OBJECTS",
+];
+
 /// A project resolved to its canonical Main Copy and optional caller Worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProject {
@@ -148,12 +168,19 @@ fn resolve_git_project(
     let main_copy = if bare {
         canonical_git_root.clone()
     } else {
-        canonical_project_path(&first_worktree).map_err(|error| {
+        let canonical_first = canonical_project_path(&first_worktree).map_err(|error| {
             format!(
                 "failed to canonicalize Main Copy {}: {error}",
                 first_worktree.display()
             )
-        })?
+        })?;
+        if canonical_first == canonical_git_root
+            || first_worktree_is_common_dir(git_root, &canonical_first, run_git)?
+        {
+            canonical_git_root.clone()
+        } else {
+            canonical_first
+        }
     };
     let worktree_root = if main_copy != canonical_git_root {
         Some(canonical_git_root)
@@ -163,6 +190,31 @@ fn resolve_git_project(
     let branch = query_branch(&main_copy, run_git);
 
     Ok((main_copy, worktree_root, branch))
+}
+
+fn first_worktree_is_common_dir(
+    git_root: &Path,
+    canonical_first_worktree: &Path,
+    run_git: GitRunner<'_>,
+) -> Result<bool, String> {
+    let output = run_git(git_root, &["rev-parse", "--git-common-dir"])?;
+    let common_dir = output.trim();
+    if common_dir.is_empty() {
+        return Err("git rev-parse returned an empty common directory".to_owned());
+    }
+    let common_path = Path::new(common_dir);
+    let common_path = if common_path.is_absolute() {
+        common_path.to_path_buf()
+    } else {
+        git_root.join(common_path)
+    };
+    let canonical_common = canonical_project_path(&common_path).map_err(|error| {
+        format!(
+            "failed to canonicalize Git common directory {}: {error}",
+            common_path.display()
+        )
+    })?;
+    Ok(canonical_common == canonical_first_worktree)
 }
 
 fn parse_first_worktree(output: &str) -> Result<(PathBuf, bool), String> {
@@ -262,7 +314,11 @@ fn project_name_for(main_copy: &Path) -> String {
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for variable in GIT_LOCATION_ENV_VARS {
+        command.env_remove(variable);
+    }
+    let output = command
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -293,6 +349,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    const GIT_ENV_HELPER_TEST: &str = "git_project::tests::git_env_helper_entry";
+    const GIT_ENV_TARGET_VAR: &str = "VETHAL_TEST_GIT_ENV_TARGET";
 
     struct TestDir {
         path: PathBuf,
@@ -702,5 +760,142 @@ mod tests {
         let root = Path::new("/");
 
         assert_eq!(project_name_for(root), "project");
+    }
+
+    #[test]
+    fn submodule_target_resolves_to_submodule_working_tree() {
+        let fixture = TestDir::new("submodule");
+        let source = fixture.path().join("submodule-source");
+        init_repo(&source);
+        commit_file(&source, "lib.rs", "pub fn sub() {}\n", "initial");
+        let superproject = fixture.path().join("superproject-with-submodule");
+        init_repo(&superproject);
+        commit_file(&superproject, "main.rs", "fn main() {}\n", "initial");
+        git(
+            &superproject,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                source.to_str().expect("fixture path is UTF-8"),
+                "libs/sub",
+            ],
+        );
+        let submodule = superproject.join("libs").join("sub");
+        let submodule_canonical =
+            canonical_project_path(&submodule).expect("canonicalize submodule root");
+        let nested = submodule.join("nested dir");
+        fs::create_dir_all(&nested).expect("create nested submodule directory");
+
+        let resolved = resolve_project(&nested).expect("resolve submodule target");
+
+        assert_eq!(resolved.main_copy, submodule_canonical);
+        assert_eq!(resolved.worktree_root, None);
+        assert_eq!(resolved.branch.as_deref(), Some("main"));
+        assert_eq!(
+            resolved.project_key,
+            project_key_from_canonical_path(&submodule_canonical)
+        );
+        assert_eq!(resolved.project_name, "sub");
+    }
+
+    #[test]
+    fn separate_git_dir_resolves_to_working_tree_not_git_metadata_dir() {
+        let fixture = TestDir::new("separate-git-dir");
+        let git_dir = fixture.path().join("separate git data");
+        let work = fixture.path().join("separate work tree");
+        git(
+            fixture.path(),
+            &[
+                "init",
+                "--initial-branch=main",
+                "--separate-git-dir",
+                git_dir.to_str().expect("fixture path is UTF-8"),
+                work.to_str().expect("fixture path is UTF-8"),
+            ],
+        );
+        git(&work, &["config", "user.name", "Vethal Test"]);
+        git(
+            &work,
+            &["config", "user.email", "vethal-test@example.invalid"],
+        );
+        git(&work, &["config", "commit.gpgsign", "false"]);
+        git(&work, &["config", "core.autocrlf", "false"]);
+        commit_file(&work, "lib.rs", "pub fn work() {}\n", "initial");
+        let work_canonical = canonical_project_path(&work).expect("canonicalize work tree");
+        let nested = work.join("src");
+        fs::create_dir_all(&nested).expect("create nested work directory");
+
+        let resolved = resolve_project(&nested).expect("resolve separate-git-dir target");
+
+        assert_eq!(resolved.main_copy, work_canonical);
+        assert_eq!(resolved.worktree_root, None);
+        assert_eq!(resolved.branch.as_deref(), Some("main"));
+        assert_eq!(
+            resolved.project_key,
+            project_key_from_canonical_path(&work_canonical)
+        );
+        assert_eq!(resolved.project_name, "separate work tree");
+    }
+
+    #[test]
+    fn inherited_git_location_env_does_not_override_target_repository() {
+        let fixture = TestDir::new("inherited-git-env");
+        let target_repo = fixture.path().join("target repo");
+        init_repo(&target_repo);
+        commit_file(&target_repo, "lib.rs", "pub fn work() {}\n", "initial");
+        let target_nested = target_repo.join("src");
+        fs::create_dir_all(&target_nested).expect("create nested directory");
+        let target_canonical =
+            canonical_project_path(&target_repo).expect("canonicalize target repo");
+
+        let other_repo = fixture.path().join("other repo");
+        init_repo(&other_repo);
+        commit_file(&other_repo, "other.rs", "pub fn other() {}\n", "initial");
+        git(&other_repo, &["checkout", "-b", "other-branch"]);
+        let other_git_dir = other_repo.join(".git");
+
+        let output = Command::new(std::env::current_exe().expect("current test executable"))
+            .arg("--exact")
+            .arg(GIT_ENV_HELPER_TEST)
+            .arg("--nocapture")
+            .env(GIT_ENV_TARGET_VAR, &target_nested)
+            .env("GIT_DIR", &other_git_dir)
+            .env("GIT_COMMON_DIR", &other_git_dir)
+            .env("GIT_WORK_TREE", &other_repo)
+            .output()
+            .expect("run helper test process");
+        assert!(
+            output.status.success(),
+            "helper test failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let main_copy = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("VETHAL_TEST_MAIN_COPY="))
+            .expect("helper printed main copy");
+        let branch = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("VETHAL_TEST_BRANCH="))
+            .expect("helper printed branch");
+        assert_eq!(Path::new(main_copy), target_canonical.as_path());
+        assert_eq!(branch, "main");
+    }
+
+    #[test]
+    fn git_env_helper_entry() {
+        let Some(target) = std::env::var_os(GIT_ENV_TARGET_VAR) else {
+            return;
+        };
+        let resolved =
+            resolve_project(Path::new(&target)).expect("resolve target under inherited Git env");
+        println!("VETHAL_TEST_MAIN_COPY={}", resolved.main_copy.display());
+        println!(
+            "VETHAL_TEST_BRANCH={}",
+            resolved.branch.as_deref().unwrap_or("")
+        );
     }
 }
