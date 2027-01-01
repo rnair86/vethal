@@ -1,0 +1,18 @@
+   Compiling vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-22-sync-lock\crates\vethal-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.52s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 9 tests
+test lock::tests::lock_helper_entry ... ok
+test lock::tests::lock_error_implements_display_source_and_from_io ... ok
+test lock::tests::retry_backoff_jitter_stays_within_10_to_20_ms_and_varies ... ok
+test lock::tests::missing_parent_directory_returns_io_error ... ok
+test lock::tests::acquire_with_zero_timeout_returns_busy_immediately_when_held ... ok
+test lock::tests::try_acquire_returns_busy_immediately_when_held_and_succeeds_after_drop ... ok
+AC2 contended sleeps=[14ms, 17ms, 14ms, 13ms, 19ms, 16ms, 14ms, 10ms] elapsed=120.1761ms
+test lock::tests::acquire_loop_uses_jittered_delays_and_clamps_final_sleep ... ok
+test lock::tests::acquire_times_out_as_busy_and_succeeds_when_released_before_deadline ... ok
+test lock::tests::child_process_contention_blocks_try_acquire_and_unblocks_acquire_on_release ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 100 filtered out; finished in 0.22s
+

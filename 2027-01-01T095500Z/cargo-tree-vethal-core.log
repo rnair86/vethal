@@ -1,0 +1,39 @@
+vethal-core v0.1.0 (D:\Projects\orca-workspace\Vethal\issue-22-sync-lock\crates\vethal-core)
+├── sha2 v0.11.3
+│   ├── cfg-if v1.0.5
+│   ├── cpufeatures v0.3.2
+│   └── digest v0.11.3
+│       ├── block-buffer v0.12.3
+│       │   └── hybrid-array v0.4.16
+│       │       └── typenum v1.20.1
+│       ├── const-oid v0.10.3
+│       └── crypto-common v0.2.2
+│           └── hybrid-array v0.4.16 (*)
+├── tree-sitter v0.27.3
+│   ├── regex v1.13.2
+│   │   ├── aho-corasick v1.1.5
+│   │   │   └── memchr v2.8.4
+│   │   ├── memchr v2.8.4
+│   │   ├── regex-automata v0.4.19
+│   │   │   ├── aho-corasick v1.1.5 (*)
+│   │   │   ├── memchr v2.8.4
+│   │   │   └── regex-syntax v0.8.12
+│   │   └── regex-syntax v0.8.12
+│   ├── streaming-iterator v0.1.9
+│   └── tree-sitter-language v0.1.9
+│   [build-dependencies]
+│   └── cc v1.16.0
+│       ├── find-msvc-tools v0.1.18
+│       └── shlex v2.0.1
+├── tree-sitter-rust v0.24.2
+│   └── tree-sitter-language v0.1.9
+│   [build-dependencies]
+│   └── cc v1.16.0 (*)
+└── unicode-normalization v0.1.26
+    └── tinyvec v1.13.3
+[dev-dependencies]
+└── serde_json v1.0.157
+    ├── itoa v1.0.19
+    ├── memchr v2.8.4
+    ├── serde_core v1.0.230
+    └── zmij v1.0.23
