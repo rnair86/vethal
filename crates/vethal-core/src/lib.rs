@@ -10,3 +10,4 @@ pub mod split;
 pub mod store;
 #[cfg(any(test, feature = "contract-tests"))]
 pub mod store_contract;
+pub mod sync;
