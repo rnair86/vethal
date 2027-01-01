@@ -1,11 +1,11 @@
 //! Versioned index discovery, validation, and corruption recovery.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::Connection;
+use vethal_core::lock::{LockError, SyncLock};
 use vethal_core::store::StoreError;
 
 use crate::error::map_sqlite;
@@ -13,7 +13,6 @@ use crate::schema::{self, SCHEMA_VERSION};
 use crate::store::SqliteIndexStore;
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Result of opening an index in a project directory.
 pub struct OpenOutcome {
@@ -101,43 +100,10 @@ pub fn discover_active_index(project_dir: &Path) -> Result<Option<(u64, PathBuf)
         .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))))
 }
 
-#[derive(Debug)]
-struct SyncLock {
-    file: File,
-}
-
-impl SyncLock {
-    fn acquire(path: &Path) -> Result<Self, StoreError> {
-        Self::acquire_with_timeout(path, LOCK_TIMEOUT)
-    }
-
-    fn acquire_with_timeout(path: &Path, timeout: Duration) -> Result<Self, StoreError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(StoreError::Io)?;
-        let deadline = Instant::now() + timeout;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Self { file }),
-                Err(TryLockError::WouldBlock) => {
-                    if Instant::now() >= deadline {
-                        return Err(StoreError::Busy);
-                    }
-                    thread::sleep(LOCK_RETRY_INTERVAL);
-                }
-                Err(TryLockError::Error(error)) => return Err(StoreError::Io(error)),
-            }
-        }
-    }
-}
-
-impl Drop for SyncLock {
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
+fn map_lock_error(error: LockError) -> StoreError {
+    match error {
+        LockError::Busy => StoreError::Busy,
+        LockError::Io(io_error) => StoreError::Io(io_error),
     }
 }
 
@@ -186,7 +152,7 @@ pub(crate) fn recover_to_next_sequence(
     project_root: &str,
     lock_path: &Path,
 ) -> Result<OpenOutcome, StoreError> {
-    let _lock = SyncLock::acquire(lock_path)?;
+    let _lock = SyncLock::acquire(lock_path, LOCK_TIMEOUT).map_err(map_lock_error)?;
 
     match inspect_active_index(project_dir)? {
         ActiveIndex::Valid(store, path) => Ok(OpenOutcome::new(store, false, path)),
