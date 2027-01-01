@@ -174,12 +174,21 @@ fn resolve_git_project(
                 first_worktree.display()
             )
         })?;
-        if canonical_first == canonical_git_root
-            || first_worktree_is_common_dir(git_root, &canonical_first, run_git)?
-        {
+        if canonical_first == canonical_git_root {
             canonical_git_root.clone()
         } else {
-            canonical_first
+            let common_dir =
+                canonical_git_path(git_root, &["rev-parse", "--git-common-dir"], run_git)?;
+            if canonical_first == common_dir {
+                let git_dir = canonical_git_path(git_root, &["rev-parse", "--git-dir"], run_git)?;
+                if git_dir == common_dir {
+                    canonical_git_root.clone()
+                } else {
+                    main_worktree_from_common_dir(git_root, &common_dir, run_git)?
+                }
+            } else {
+                canonical_first
+            }
         }
     };
     let worktree_root = if main_copy != canonical_git_root {
@@ -192,29 +201,53 @@ fn resolve_git_project(
     Ok((main_copy, worktree_root, branch))
 }
 
-fn first_worktree_is_common_dir(
+fn canonical_git_path(
     git_root: &Path,
-    canonical_first_worktree: &Path,
+    args: &[&str],
     run_git: GitRunner<'_>,
-) -> Result<bool, String> {
-    let output = run_git(git_root, &["rev-parse", "--git-common-dir"])?;
-    let common_dir = output.trim();
-    if common_dir.is_empty() {
-        return Err("git rev-parse returned an empty common directory".to_owned());
+) -> Result<PathBuf, String> {
+    let output = run_git(git_root, args)?;
+    let path_text = output.trim();
+    if path_text.is_empty() {
+        return Err(format!("git {} returned an empty path", args.join(" ")));
     }
-    let common_path = Path::new(common_dir);
-    let common_path = if common_path.is_absolute() {
-        common_path.to_path_buf()
+    let path = Path::new(path_text);
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        git_root.join(common_path)
+        git_root.join(path)
     };
-    let canonical_common = canonical_project_path(&common_path).map_err(|error| {
+    canonical_project_path(&resolved).map_err(|error| {
         format!(
-            "failed to canonicalize Git common directory {}: {error}",
-            common_path.display()
+            "failed to canonicalize Git path {}: {error}",
+            resolved.display()
         )
-    })?;
-    Ok(canonical_common == canonical_first_worktree)
+    })
+}
+
+fn main_worktree_from_common_dir(
+    git_root: &Path,
+    common_dir: &Path,
+    run_git: GitRunner<'_>,
+) -> Result<PathBuf, String> {
+    let output = run_git(git_root, &["config", "--get", "core.worktree"])
+        .map_err(|error| format!("cannot locate Main Copy from core.worktree: {error}"))?;
+    let worktree = output.trim();
+    if worktree.is_empty() {
+        return Err("cannot locate Main Copy from core.worktree: value is empty".to_owned());
+    }
+    let path = Path::new(worktree);
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        common_dir.join(path)
+    };
+    canonical_project_path(&resolved).map_err(|error| {
+        format!(
+            "cannot locate Main Copy from core.worktree {}: {error}",
+            resolved.display()
+        )
+    })
 }
 
 fn parse_first_worktree(output: &str) -> Result<(PathBuf, bool), String> {
@@ -313,11 +346,15 @@ fn project_name_for(main_copy: &Path) -> String {
         .unwrap_or_else(|| "project".to_owned())
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+fn strip_git_location_env(command: &mut Command) {
     for variable in GIT_LOCATION_ENV_VARS {
         command.env_remove(variable);
     }
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Command::new("git");
+    strip_git_location_env(&mut command);
     let output = command
         .arg("-C")
         .arg(dir)
@@ -388,7 +425,9 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        strip_git_location_env(&mut command);
+        let output = command
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -840,6 +879,108 @@ mod tests {
     }
 
     #[test]
+    fn linked_worktree_of_submodule_resolves_to_main_submodule_tree() {
+        let fixture = TestDir::new("submodule-linked-worktree");
+        let source = fixture.path().join("submodule-source");
+        init_repo(&source);
+        commit_file(&source, "lib.rs", "pub fn sub() {}\n", "initial");
+        let superproject = fixture.path().join("superproject");
+        init_repo(&superproject);
+        commit_file(&superproject, "main.rs", "fn main() {}\n", "initial");
+        git(
+            &superproject,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                source.to_str().expect("fixture path is UTF-8"),
+                "libs/sub",
+            ],
+        );
+        let submodule = superproject.join("libs").join("sub");
+        let linked = fixture.path().join("submodule-linked");
+        git(
+            &submodule,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "sub-feature",
+                linked.to_str().expect("fixture path is UTF-8"),
+            ],
+        );
+        let nested = linked.join("nested");
+        fs::create_dir_all(&nested).expect("create nested linked-worktree directory");
+        let submodule_canonical =
+            canonical_project_path(&submodule).expect("canonicalize submodule main tree");
+        let linked_canonical =
+            canonical_project_path(&linked).expect("canonicalize linked worktree root");
+
+        let resolved = resolve_project(&nested).expect("resolve submodule linked worktree");
+
+        assert_eq!(resolved.main_copy, submodule_canonical);
+        assert_eq!(resolved.worktree_root, Some(linked_canonical));
+        assert_eq!(resolved.branch.as_deref(), Some("main"));
+        assert_eq!(
+            resolved.project_key,
+            project_key_from_canonical_path(&submodule_canonical)
+        );
+        assert_eq!(resolved.project_name, "sub");
+    }
+
+    #[test]
+    fn linked_worktree_of_separate_git_dir_repository_returns_worktree_error() {
+        let fixture = TestDir::new("separate-git-dir-linked-worktree");
+        let git_dir = fixture.path().join("separate git data");
+        let work = fixture.path().join("separate work tree");
+        git(
+            fixture.path(),
+            &[
+                "init",
+                "--initial-branch=main",
+                "--separate-git-dir",
+                git_dir.to_str().expect("fixture path is UTF-8"),
+                work.to_str().expect("fixture path is UTF-8"),
+            ],
+        );
+        git(&work, &["config", "user.name", "Vethal Test"]);
+        git(
+            &work,
+            &["config", "user.email", "vethal-test@example.invalid"],
+        );
+        git(&work, &["config", "commit.gpgsign", "false"]);
+        git(&work, &["config", "core.autocrlf", "false"]);
+        commit_file(&work, "lib.rs", "pub fn work() {}\n", "initial");
+        let linked = fixture.path().join("separate linked");
+        git(
+            &work,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "separate-feature",
+                linked.to_str().expect("fixture path is UTF-8"),
+            ],
+        );
+        let nested = linked.join("nested");
+        fs::create_dir_all(&nested).expect("create nested linked-worktree directory");
+        let linked_canonical =
+            canonical_project_path(&linked).expect("canonicalize linked worktree root");
+
+        let error =
+            resolve_project(&nested).expect_err("unlocatable separate-git-dir Main Copy must fail");
+
+        match error {
+            ProjectResolveError::GitUnavailableForWorktree { path, reason } => {
+                assert_eq!(path, linked_canonical);
+                assert!(reason.contains("core.worktree"), "reason was: {reason}");
+            }
+            other => panic!("expected GitUnavailableForWorktree, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn inherited_git_location_env_does_not_override_target_repository() {
         let fixture = TestDir::new("inherited-git-env");
         let target_repo = fixture.path().join("target repo");
@@ -860,6 +1001,7 @@ mod tests {
             .arg("--exact")
             .arg(GIT_ENV_HELPER_TEST)
             .arg("--nocapture")
+            .arg("--test-threads=1")
             .env(GIT_ENV_TARGET_VAR, &target_nested)
             .env("GIT_DIR", &other_git_dir)
             .env("GIT_COMMON_DIR", &other_git_dir)
@@ -892,7 +1034,7 @@ mod tests {
         };
         let resolved =
             resolve_project(Path::new(&target)).expect("resolve target under inherited Git env");
-        println!("VETHAL_TEST_MAIN_COPY={}", resolved.main_copy.display());
+        println!("\nVETHAL_TEST_MAIN_COPY={}", resolved.main_copy.display());
         println!(
             "VETHAL_TEST_BRANCH={}",
             resolved.branch.as_deref().unwrap_or("")
