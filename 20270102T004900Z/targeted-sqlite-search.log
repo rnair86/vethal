@@ -1,0 +1,24 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running tests\sqlite_search.rs (target\debug\build\vethal-sqlite/e8212e5460f8417b\out\sqlite_search-e8212e5460f8417b.exe)
+
+running 17 tests
+test find_name_exact_short_ranks_by_bm25_before_path ... ok
+test find_name_exact_full_ranks_by_bm25_before_path ... ok
+test find_name_preserves_unscored_exact_full_matches_after_scored_matches ... ok
+test find_name_lists_distinct_other_names_with_bm25_representative_and_counts ... ok
+test find_name_preserves_unscored_exact_matches_after_scored_matches ... ok
+test find_name_normalizes_query_to_nfc_for_exact_matching ... ok
+test find_name_partial_name_ranks_by_bm25_before_path ... ok
+test find_name_partial_name_preserves_unscored_matches_after_scored_matches ... ok
+test find_name_overflow_does_not_require_code_bodies ... ok
+test find_name_applies_path_prefix_scope_inside_each_tier ... ok
+test find_name_reports_total_overflow_and_applies_limits ... ok
+test find_name_other_names_respects_scope_and_list_limit ... ok
+test find_name_other_names_safely_escapes_punctuation_quotes_and_operators ... ok
+test find_name_handles_quotes_punctuation_and_operators_without_syntax_errors ... ok
+test find_name_tiers_stop_at_first_match_and_skip_short_trigram ... ok
+test find_name_reads_all_tiers_from_one_consistent_snapshot ... ok
+test find_name_reads_other_names_from_same_snapshot ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 3.19s
+

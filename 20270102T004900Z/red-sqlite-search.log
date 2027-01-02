@@ -1,0 +1,113 @@
+   Compiling cc v1.16.0
+   Compiling tree-sitter-language v0.1.9
+   Compiling hybrid-array v0.4.16
+   Compiling aho-corasick v1.1.5
+   Compiling cpufeatures v0.3.2
+   Compiling hashbrown v0.17.2
+   Compiling unicode-normalization v0.1.26
+   Compiling block-buffer v0.12.3
+   Compiling crypto-common v0.2.2
+   Compiling tree-sitter-rust v0.24.2
+   Compiling libsqlite3-sys v0.41.0
+   Compiling tree-sitter v0.27.3
+   Compiling digest v0.11.3
+   Compiling hashlink v0.12.3
+   Compiling sha2 v0.11.3
+   Compiling regex-automata v0.4.19
+   Compiling regex v1.13.2
+   Compiling rusqlite v0.44.0
+   Compiling vethal-core v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-25-ranking\crates\vethal-core)
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-25-ranking\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.73s
+     Running tests\sqlite_search.rs (target\debug\build\vethal-sqlite/e8212e5460f8417b\out\sqlite_search-e8212e5460f8417b.exe)
+
+running 15 tests
+test find_name_reads_other_names_from_same_snapshot ... FAILED
+test find_name_exact_full_ranks_by_bm25_before_path ... FAILED
+test find_name_other_names_safely_escapes_punctuation_quotes_and_operators ... FAILED
+test find_name_normalizes_query_to_nfc_for_exact_matching ... ok
+test find_name_exact_short_ranks_by_bm25_before_path ... FAILED
+test find_name_other_names_respects_scope_and_list_limit ... FAILED
+test find_name_lists_distinct_other_names_with_bm25_representative_and_counts ... FAILED
+test find_name_preserves_unscored_exact_matches_after_scored_matches ... FAILED
+test find_name_partial_name_ranks_by_bm25_before_path ... FAILED
+test find_name_overflow_does_not_require_code_bodies ... ok
+test find_name_reports_total_overflow_and_applies_limits ... ok
+test find_name_applies_path_prefix_scope_inside_each_tier ... ok
+test find_name_handles_quotes_punctuation_and_operators_without_syntax_errors ... ok
+test find_name_tiers_stop_at_first_match_and_skip_short_trigram ... ok
+test find_name_reads_all_tiers_from_one_consistent_snapshot ... ok
+
+failures:
+
+---- find_name_reads_other_names_from_same_snapshot stdout ----
+
+thread 'find_name_reads_other_names_from_same_snapshot' (70024) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1511:13:
+assertion `left == right` failed: old code must come from the same snapshot as old other_names
+  left: []
+ right: ["target_alpha"]
+
+---- find_name_exact_full_ranks_by_bm25_before_path stdout ----
+
+thread 'find_name_exact_full_ranks_by_bm25_before_path' (66332) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:913:5:
+assertion `left == right` failed: higher BM25 match must rank before alphabetically earlier path
+  left: ["src/a.rs", "src/z/needle.rs"]
+ right: ["src/z/needle.rs", "src/a.rs"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- find_name_other_names_safely_escapes_punctuation_quotes_and_operators stdout ----
+
+thread 'find_name_other_names_safely_escapes_punctuation_quotes_and_operators' (62980) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1371:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+---- find_name_exact_short_ranks_by_bm25_before_path stdout ----
+
+thread 'find_name_exact_short_ranks_by_bm25_before_path' (91900) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:957:5:
+assertion `left == right` failed: higher BM25 match must rank before alphabetically earlier path
+  left: ["src/a.rs", "src/z/new.rs"]
+ right: ["src/z/new.rs", "src/a.rs"]
+
+---- find_name_other_names_respects_scope_and_list_limit stdout ----
+
+thread 'find_name_other_names_respects_scope_and_list_limit' (82432) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1247:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+---- find_name_lists_distinct_other_names_with_bm25_representative_and_counts stdout ----
+
+thread 'find_name_lists_distinct_other_names_with_bm25_representative_and_counts' (90420) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1130:5:
+assertion `left == right` failed
+  left: 0
+ right: 5
+
+---- find_name_preserves_unscored_exact_matches_after_scored_matches stdout ----
+
+thread 'find_name_preserves_unscored_exact_matches_after_scored_matches' (90552) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1062:5:
+assertion `left == right` failed: FTS-scored exact match ranks first and the unscored exact match is preserved (NULLS LAST)
+  left: ["src/a.rs", "src/z.rs"]
+ right: ["src/z.rs", "src/a.rs"]
+
+---- find_name_partial_name_ranks_by_bm25_before_path stdout ----
+
+thread 'find_name_partial_name_ranks_by_bm25_before_path' (64360) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1001:5:
+assertion `left == right` failed: higher BM25 partial match must rank before alphabetically earlier path
+  left: ["src/a.rs", "src/z/parse.rs"]
+ right: ["src/z/parse.rs", "src/a.rs"]
+
+
+failures:
+    find_name_exact_full_ranks_by_bm25_before_path
+    find_name_exact_short_ranks_by_bm25_before_path
+    find_name_lists_distinct_other_names_with_bm25_representative_and_counts
+    find_name_other_names_respects_scope_and_list_limit
+    find_name_other_names_safely_escapes_punctuation_quotes_and_operators
+    find_name_partial_name_ranks_by_bm25_before_path
+    find_name_preserves_unscored_exact_matches_after_scored_matches
+    find_name_reads_other_names_from_same_snapshot
+
+test result: FAILED. 7 passed; 8 failed; 0 ignored; 0 measured; 5 filtered out; finished in 1.90s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_search`

@@ -1,0 +1,24 @@
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-25-ranking\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.20s
+     Running tests\sqlite_search.rs (target\debug\build\vethal-sqlite/e8212e5460f8417b\out\sqlite_search-e8212e5460f8417b.exe)
+
+running 1 test
+test find_name_partial_name_preserves_unscored_matches_after_scored_matches ... FAILED
+
+failures:
+
+---- find_name_partial_name_preserves_unscored_matches_after_scored_matches stdout ----
+
+thread 'find_name_partial_name_preserves_unscored_matches_after_scored_matches' (85188) panicked at crates\vethal-sqlite\tests\sqlite_search.rs:1629:5:
+assertion `left == right` failed: FTS-scored partial match ranks first and the unscored trigram match is preserved (NULLS LAST)
+  left: ["src/a.rs", "src/z.rs"]
+ right: ["src/z.rs", "src/a.rs"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    find_name_partial_name_preserves_unscored_matches_after_scored_matches
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test sqlite_search`

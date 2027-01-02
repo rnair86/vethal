@@ -1,0 +1,22 @@
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-25-ranking\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.90s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/98b3845bb17a6bd6\out\vethal_sqlite-98b3845bb17a6bd6.exe)
+
+running 1 test
+test search::tests::ranked_name_queries_materialize_fts_scores_once ... FAILED
+
+failures:
+
+---- search::tests::ranked_name_queries_materialize_fts_scores_once stdout ----
+
+thread 'search::tests::ranked_name_queries_materialize_fts_scores_once' (85932) panicked at crates\vethal-sqlite\src\search.rs:537:13:
+ExactFull must materialize fts_scores once: ["CO-ROUTINE matched", "CO-ROUTINE (subquery-4)", "CO-ROUTINE (subquery-5)", "SEARCH c USING INDEX idx_chunks_symbol (symbol_name=?)", "SEARCH f USING INTEGER PRIMARY KEY (rowid=?)", "SCAN chunks_fts VIRTUAL TABLE INDEX 0:=M3 LEFT-JOIN", "SCAN (subquery-5)", "USE TEMP B-TREE FOR ORDER BY", "SCAN (subquery-4)", "SCAN m", "SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN", "USE TEMP B-TREE FOR ORDER BY"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    search::tests::ranked_name_queries_materialize_fts_scores_once
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p vethal-sqlite --lib`

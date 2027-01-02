@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+     Running unittests src\lib.rs (target\debug\build\vethal-sqlite/98b3845bb17a6bd6\out\vethal_sqlite-98b3845bb17a6bd6.exe)
+
+running 1 test
+test search::tests::ranked_name_queries_materialize_fts_scores_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.02s
+

@@ -1,0 +1,6 @@
+N=3000 ExactShort new: old=17.6ms rows=10 fixed=4.4ms rows=10 identical_rows=True
+N=3000 PartialName Typ: old=45.9ms rows=10 fixed=21.7ms rows=10 identical_rows=True
+N=3000 OtherNames Typ: old=57.2ms rows=2992 fixed=31.8ms rows=2992 identical_rows=True
+N=10000 ExactShort new: old=156.6ms rows=10 fixed=15.1ms rows=10 identical_rows=True
+N=10000 PartialName Typ: old=205.1ms rows=10 fixed=69.0ms rows=10 identical_rows=True
+N=10000 OtherNames Typ: old=234.7ms rows=9955 fixed=104.1ms rows=9955 identical_rows=True

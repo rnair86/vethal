@@ -1,0 +1,24 @@
+   Compiling vethal-sqlite v0.1.0 (D:\Projects\Vethal\.worktrees\Vethal\issue-25-ranking\crates\vethal-sqlite)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.55s
+     Running tests\contract.rs (target\debug\build\vethal-sqlite/fdf31a930c8ba975\out\contract-fdf31a930c8ba975.exe)
+
+running 1 test
+test name_tie_breaks_and_other_names ... FAILED
+
+failures:
+
+---- name_tie_breaks_and_other_names stdout ----
+
+thread 'name_tie_breaks_and_other_names' (90712) panicked at crates\vethal-core\src\store_contract\names.rs:149:5:
+assertion `left == right` failed
+  left: []
+ right: ["parse_low_a", "parse_low_b"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    name_tie_breaks_and_other_names
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p vethal-sqlite --test contract`
