@@ -1304,6 +1304,36 @@ mod tests {
     }
 
     #[test]
+    fn truncated_first_match_exactly_filling_remaining_budget_stays_in_matches() {
+        let code = format!("0123456789\n{}", "x".repeat(100));
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactFull,
+            total_matches: 2,
+            top_pieces: vec![
+                piece("src/stale.rs", "S::hit", 1, 2, "old", 5),
+                piece("src/fresh.rs", "F::hit", 5, 6, &code, 50),
+            ],
+            overflow: Vec::new(),
+            other_names: Vec::new(),
+            other_names_more: 0,
+        };
+        let store = SearchStore::new(&["src/stale.rs", "src/fresh.rs"], name_result);
+        let freshness = FakeFreshness::new(&[("src/stale.rs", FileFreshness::Stale)]);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("hit", 23)).unwrap();
+
+        assert_eq!(reply.matches.len(), 2);
+        assert!(reply.matches[0].stale);
+        assert!(reply.matches[1].truncated);
+        assert_eq!(reply.matches[1].code.as_deref(), Some("0123456789"));
+        assert_eq!(reply.estimated_tokens, 23);
+        assert!(reply.estimated_tokens <= 23);
+        assert!(reply.overflow.is_empty());
+        assert_eq!(reply.total_matches, 2);
+        assert_eq!(reply.hint, None);
+    }
+
+    #[test]
     fn stale_match_exactly_filling_budget_stays_in_matches() {
         let name_result = NameSearchResult {
             tier: MatchTier::ExactShort,
