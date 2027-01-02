@@ -92,14 +92,30 @@ fn short_reply_search_and_outline_use_sqlite_results_with_freshness() {
     let store = open_store(&dir);
     for index in 0..7 {
         let rel_path = format!("src/f{index}.rs");
-        let input = piece(
+        let mut inputs = vec![piece(
             &rel_path,
             Some("Engine::parse"),
             &format!("fn parse{index}() {{\n    {index}\n}}"),
             "Engine parse fn",
-        );
+        )];
+        if index == 1 {
+            inputs.push(piece(
+                &rel_path,
+                Some("Engine::parse_stale_extra"),
+                "fn parse_stale_extra() {}",
+                "Engine parse stale extra fn",
+            ));
+        }
+        if index == 2 {
+            inputs.push(piece(
+                &rel_path,
+                Some("Engine::parse_worktree_extra"),
+                "fn parse_worktree_extra() {}",
+                "Engine parse worktree extra fn",
+            ));
+        }
         store
-            .replace_file(&file_record(&rel_path, "marker"), &[input])
+            .replace_file(&file_record(&rel_path, "marker"), &inputs)
             .expect("seed indexed file");
     }
 
@@ -139,6 +155,22 @@ fn short_reply_search_and_outline_use_sqlite_results_with_freshness() {
     );
     assert_eq!(reply.overflow[0].info.rel_path, "src/f5.rs");
     assert_eq!(reply.overflow[1].info.rel_path, "src/f6.rs");
+    let stale_other = reply
+        .other_names
+        .iter()
+        .find(|item| item.info.symbol_name.as_deref() == Some("Engine::parse_stale_extra"))
+        .expect("stale other name present");
+    assert_eq!(stale_other.info.rel_path, "src/f1.rs");
+    assert!(stale_other.stale);
+    assert!(!stale_other.worktree_modified);
+    let worktree_other = reply
+        .other_names
+        .iter()
+        .find(|item| item.info.symbol_name.as_deref() == Some("Engine::parse_worktree_extra"))
+        .expect("worktree other name present");
+    assert_eq!(worktree_other.info.rel_path, "src/f2.rs");
+    assert!(!worktree_other.stale);
+    assert!(worktree_other.worktree_modified);
 
     let indexed = execute_file_outline(&store, &freshness, &UnindexedInspector, "src/f3.rs")
         .expect("outline indexed file");

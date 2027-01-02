@@ -50,7 +50,7 @@ pub struct SearchMatch {
     pub worktree_modified: bool,
 }
 
-/// One metadata-only overflow match in a Short Reply.
+/// One metadata-only overflow or other-name match in a Short Reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverflowItem {
     /// Metadata for the matched Piece.
@@ -78,8 +78,8 @@ pub struct ShortReply {
     pub matches: Vec<SearchMatch>,
     /// Metadata-only overflow and demoted matches, in rank order.
     pub overflow: Vec<OverflowItem>,
-    /// Other matching symbol names for named tiers.
-    pub other_names: Vec<PieceInfo>,
+    /// Other matching symbol names for named tiers, with freshness flags.
+    pub other_names: Vec<OverflowItem>,
     /// Count of additional other matching names beyond `other_names`.
     pub other_names_more: u64,
     /// Narrowing suggestion when not every match is shown with code.
@@ -230,8 +230,20 @@ fn pack_name_result(
     let mut other_names = Vec::new();
     for info in result.other_names {
         let cached = cache.get(&info.rel_path)?;
-        if cached.state != FileFreshness::Deleted {
-            other_names.push(info);
+        match cached.state {
+            FileFreshness::Deleted => {}
+            FileFreshness::Stale => other_names.push(OverflowItem {
+                info,
+                stale: true,
+                worktree_modified: false,
+            }),
+            FileFreshness::Fresh | FileFreshness::WorktreeModified => {
+                other_names.push(OverflowItem {
+                    info,
+                    stale: false,
+                    worktree_modified: cached.state == FileFreshness::WorktreeModified,
+                });
+            }
         }
     }
 
@@ -709,7 +721,15 @@ mod tests {
             assert!(!reply.overflow[index].stale);
             assert!(!reply.overflow[index].worktree_modified);
         }
-        assert_eq!(reply.other_names, other_names);
+        let expected_other_names: Vec<OverflowItem> = other_names
+            .into_iter()
+            .map(|info| OverflowItem {
+                info,
+                stale: false,
+                worktree_modified: false,
+            })
+            .collect();
+        assert_eq!(reply.other_names, expected_other_names);
         assert_eq!(reply.other_names_more, 3);
         assert_eq!(
             reply.hint.as_deref(),
@@ -882,6 +902,8 @@ mod tests {
         ];
         let other_names = vec![
             piece_info("src/deleted.rs", "D::hit_more", 4, 6, 8),
+            piece_info("src/stale.rs", "S::hit_more", 7, 8, 8),
+            piece_info("src/worktree.rs", "W::hit_more", 10, 11, 8),
             piece_info("src/fresh.rs", "F::hit_more", 12, 15, 8),
         ];
         let name_result = NameSearchResult {
@@ -932,8 +954,16 @@ mod tests {
         assert_eq!(reply.overflow[1].info.rel_path, "src/worktree.rs");
         assert!(reply.overflow[1].worktree_modified);
         assert_eq!(reply.overflow[2].info.rel_path, "src/fresh.rs");
-        assert_eq!(reply.other_names.len(), 1);
-        assert_eq!(reply.other_names[0].rel_path, "src/fresh.rs");
+        assert_eq!(reply.other_names.len(), 3);
+        assert_eq!(reply.other_names[0].info.rel_path, "src/stale.rs");
+        assert!(reply.other_names[0].stale);
+        assert!(!reply.other_names[0].worktree_modified);
+        assert_eq!(reply.other_names[1].info.rel_path, "src/worktree.rs");
+        assert!(!reply.other_names[1].stale);
+        assert!(reply.other_names[1].worktree_modified);
+        assert_eq!(reply.other_names[2].info.rel_path, "src/fresh.rs");
+        assert!(!reply.other_names[2].stale);
+        assert!(!reply.other_names[2].worktree_modified);
         assert_eq!(reply.other_names_more, 4);
         assert_eq!(freshness.calls.lock().unwrap().len(), 4);
     }
