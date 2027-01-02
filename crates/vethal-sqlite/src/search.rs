@@ -23,8 +23,10 @@ WHERE chunks_fts MATCH ?1
 ORDER BY bm25(chunks_fts, 2.0, 10.0, 1.0), f.rel_path, c.start_line, c.chunk_id
 LIMIT ?3";
 
+// `MATERIALIZED` computes the BM25 scores once; without it SQLite flattens
+// the virtual-table join into a per-row FTS scan for common names.
 const EXACT_FULL_ROWS_SQL: &str = "
-WITH fts_scores AS (
+WITH fts_scores AS MATERIALIZED (
   SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
   FROM chunks_fts
   WHERE chunks_fts MATCH ?5
@@ -60,7 +62,7 @@ WHERE c.symbol_name = ?1
   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)";
 
 const EXACT_SHORT_ROWS_SQL: &str = "
-WITH fts_scores AS (
+WITH fts_scores AS MATERIALIZED (
   SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
   FROM chunks_fts
   WHERE chunks_fts MATCH ?5
@@ -96,7 +98,7 @@ WHERE c.symbol_tail = ?1
   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)";
 
 const PARTIAL_ROWS_SQL: &str = "
-WITH fts_scores AS (
+WITH fts_scores AS MATERIALIZED (
   SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
   FROM chunks_fts
   WHERE chunks_fts MATCH ?5
@@ -136,7 +138,7 @@ WHERE names_fts MATCH ?1
 // Ranking for distinct `other_names`: each symbol name keeps its best-ranked
 // representative, unscored rows sort last, and ties break by path/line/chunk.
 const OTHER_NAMES_SQL: &str = "
-WITH fts_scores AS (
+WITH fts_scores AS MATERIALIZED (
   SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
   FROM chunks_fts
   WHERE chunks_fts MATCH ?1
@@ -466,4 +468,76 @@ fn query_name_tier(
 
 fn invalid_count(count: i64) -> StoreError {
     StoreError::Backend(format!("search returned invalid match count {count}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::SqliteIndexStore;
+    use crate::test_support::TestDir;
+    use rusqlite::types::Value;
+
+    #[test]
+    fn ranked_name_queries_materialize_fts_scores_once() {
+        let dir = TestDir::new("vethal-sqlite-search-unit", "materialized-fts-scores");
+        let store = SqliteIndexStore::open(dir.path().join("index-v1.db"), "/project/vethal")
+            .expect("open SQLite store");
+        let connection = store.open_reader().expect("open reader");
+        for (label, sql, values) in [
+            (
+                "ExactFull",
+                EXACT_FULL_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "ExactShort",
+                EXACT_SHORT_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "PartialName",
+                PARTIAL_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "OtherNames",
+                OTHER_NAMES_SQL,
+                vec![Value::Text("q".into()), Value::Null],
+            ),
+        ] {
+            let mut stmt = connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare query plan");
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(values.iter()), |row| {
+                    row.get::<_, String>(3)
+                })
+                .expect("query plan rows");
+            let plan: Vec<String> = rows
+                .collect::<Result<_, _>>()
+                .expect("collect query plan rows");
+            assert!(
+                plan.iter().any(|line| line == "MATERIALIZE fts_scores"),
+                "{label} must materialize fts_scores once: {plan:?}"
+            );
+        }
+    }
 }

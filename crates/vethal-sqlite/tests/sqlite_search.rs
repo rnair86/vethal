@@ -1528,3 +1528,107 @@ fn find_name_reads_other_names_from_same_snapshot() {
     writer.join().expect("writer thread finished");
     assert!(checks >= 50);
 }
+
+#[test]
+fn find_name_preserves_unscored_exact_full_matches_after_scored_matches() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-unscored-exact-full");
+    let store = open_store(&dir);
+    let early_rel = "src/a.rs";
+    let late_rel = "src/z/needle.rs";
+    let early = piece(
+        early_rel,
+        Some("needle"),
+        "function",
+        1,
+        2,
+        "fn needle() {}\n",
+        "needle fn",
+    );
+    let late = piece(
+        late_rel,
+        Some("needle"),
+        "function",
+        1,
+        2,
+        "fn needle() {}\n",
+        "needle fn",
+    );
+    insert_file(&store, early_rel, &[early], "early");
+    insert_file(&store, late_rel, &[late], "late");
+    let conn = rusqlite::Connection::open(dir.path().join("index-v1.db"))
+        .expect("open raw test connection");
+    let deleted = conn
+        .execute(
+            "DELETE FROM chunks_fts
+             WHERE rowid = (
+                 SELECT c.chunk_id
+                 FROM chunks c
+                 JOIN files f ON f.file_id = c.file_id
+                 WHERE f.rel_path = ?1
+                 LIMIT 1
+             )",
+            rusqlite::params![early_rel],
+        )
+        .expect("remove one chunks_fts hit");
+    assert_eq!(deleted, 1);
+
+    let result = store
+        .find_name("needle", &Scope::default(), 5, 5)
+        .expect("unscored exact full");
+    assert_eq!(result.tier, MatchTier::ExactFull);
+    assert_eq!(result.total_matches, 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![late_rel, early_rel],
+        "FTS-scored exact full match ranks first and the unscored match is preserved (NULLS LAST)"
+    );
+}
+
+#[test]
+fn find_name_partial_name_preserves_unscored_matches_after_scored_matches() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-unscored-partial");
+    let store = open_store(&dir);
+    let unscored_rel = "src/a.rs";
+    let scored_rel = "src/z.rs";
+    let unscored = piece(
+        unscored_rel,
+        Some("parser_new"),
+        "function",
+        1,
+        2,
+        "fn parser_new() {}\n",
+        "parser_new parser new fn",
+    );
+    let scored = piece(
+        scored_rel,
+        Some("parse_one"),
+        "function",
+        1,
+        2,
+        "fn parse_one() {}\n",
+        "parse_one parse one fn",
+    );
+    insert_file(&store, unscored_rel, &[unscored], "unscored");
+    insert_file(&store, scored_rel, &[scored], "scored");
+
+    let result = store
+        .find_name("parse", &Scope::default(), 5, 5)
+        .expect("partial tier scored and unscored matches");
+    assert_eq!(result.tier, MatchTier::PartialName);
+    assert_eq!(result.total_matches, 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![scored_rel, unscored_rel],
+        "FTS-scored partial match ranks first and the unscored trigram match is preserved (NULLS LAST)"
+    );
+}
