@@ -1,4 +1,6 @@
-//! Single-statement search queries backed by SQLite FTS5.
+//! Search queries backed by SQLite FTS5.
+
+use std::collections::BTreeSet;
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use vethal_core::domain::{MatchTier, NameSearchResult, Piece, PieceInfo, Scope};
@@ -21,15 +23,26 @@ WHERE chunks_fts MATCH ?1
 ORDER BY bm25(chunks_fts, 2.0, 10.0, 1.0), f.rel_path, c.start_line, c.chunk_id
 LIMIT ?3";
 
+// `MATERIALIZED` computes the BM25 scores once; without it SQLite flattens
+// the virtual-table join into a per-row FTS scan for common names.
 const EXACT_FULL_ROWS_SQL: &str = "
-WITH matched AS (
+WITH fts_scores AS MATERIALIZED (
+  SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
+  FROM chunks_fts
+  WHERE chunks_fts MATCH ?5
+),
+matched AS (
   SELECT c.chunk_id, f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name,
          c.chunk_kind, c.start_line, c.end_line, c.def_line, c.part, c.part_count,
          c.token_count,
-         ROW_NUMBER() OVER (ORDER BY f.rel_path, c.start_line, c.chunk_id) AS rn,
+         ROW_NUMBER() OVER (
+           ORDER BY (s.score IS NULL) ASC, s.score ASC, f.rel_path ASC,
+                    c.start_line ASC, c.chunk_id ASC
+         ) AS rn,
          COUNT(*) OVER () AS total_matches
   FROM chunks c
   JOIN files f ON f.file_id = c.file_id
+  LEFT JOIN fts_scores s ON s.chunk_id = c.chunk_id
   WHERE c.symbol_name = ?1
     AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
 )
@@ -49,14 +62,23 @@ WHERE c.symbol_name = ?1
   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)";
 
 const EXACT_SHORT_ROWS_SQL: &str = "
-WITH matched AS (
+WITH fts_scores AS MATERIALIZED (
+  SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
+  FROM chunks_fts
+  WHERE chunks_fts MATCH ?5
+),
+matched AS (
   SELECT c.chunk_id, f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name,
          c.chunk_kind, c.start_line, c.end_line, c.def_line, c.part, c.part_count,
          c.token_count,
-         ROW_NUMBER() OVER (ORDER BY f.rel_path, c.start_line, c.chunk_id) AS rn,
+         ROW_NUMBER() OVER (
+           ORDER BY (s.score IS NULL) ASC, s.score ASC, f.rel_path ASC,
+                    c.start_line ASC, c.chunk_id ASC
+         ) AS rn,
          COUNT(*) OVER () AS total_matches
   FROM chunks c
   JOIN files f ON f.file_id = c.file_id
+  LEFT JOIN fts_scores s ON s.chunk_id = c.chunk_id
   WHERE c.symbol_tail = ?1
     AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
 )
@@ -76,15 +98,24 @@ WHERE c.symbol_tail = ?1
   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)";
 
 const PARTIAL_ROWS_SQL: &str = "
-WITH matched AS (
+WITH fts_scores AS MATERIALIZED (
+  SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
+  FROM chunks_fts
+  WHERE chunks_fts MATCH ?5
+),
+matched AS (
   SELECT c.chunk_id, f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name,
          c.chunk_kind, c.start_line, c.end_line, c.def_line, c.part, c.part_count,
          c.token_count,
-         ROW_NUMBER() OVER (ORDER BY f.rel_path, c.start_line, c.chunk_id) AS rn,
+         ROW_NUMBER() OVER (
+           ORDER BY (s.score IS NULL) ASC, s.score ASC, f.rel_path ASC,
+                    c.start_line ASC, c.chunk_id ASC
+         ) AS rn,
          COUNT(*) OVER () AS total_matches
   FROM names_fts
   JOIN chunks c ON c.chunk_id = names_fts.rowid
   JOIN files f ON f.file_id = c.file_id
+  LEFT JOIN fts_scores s ON s.chunk_id = c.chunk_id
   WHERE names_fts MATCH ?1
     AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
 )
@@ -103,6 +134,37 @@ JOIN chunks c ON c.chunk_id = names_fts.rowid
 JOIN files f ON f.file_id = c.file_id
 WHERE names_fts MATCH ?1
   AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)";
+
+// Ranking for distinct `other_names`: each symbol name keeps its best-ranked
+// representative, unscored rows sort last, and ties break by path/line/chunk.
+const OTHER_NAMES_SQL: &str = "
+WITH fts_scores AS MATERIALIZED (
+  SELECT rowid AS chunk_id, bm25(chunks_fts, 2.0, 10.0, 1.0) AS score
+  FROM chunks_fts
+  WHERE chunks_fts MATCH ?1
+),
+ranked AS (
+  SELECT c.chunk_id, f.rel_path, c.symbol_name, c.symbol_tail, c.trait_name,
+         c.chunk_kind, c.start_line, c.end_line, c.def_line, c.part, c.part_count,
+         c.token_count, s.score,
+         ROW_NUMBER() OVER (
+           PARTITION BY c.symbol_name
+           ORDER BY (s.score IS NULL) ASC, s.score ASC, f.rel_path ASC,
+                    c.start_line ASC, c.chunk_id ASC
+         ) AS name_rn
+  FROM names_fts
+  JOIN chunks c ON c.chunk_id = names_fts.rowid
+  JOIN files f ON f.file_id = c.file_id
+  LEFT JOIN fts_scores s ON s.chunk_id = c.chunk_id
+  WHERE names_fts MATCH ?1
+    AND c.symbol_name IS NOT NULL
+    AND (?2 IS NULL OR substr(f.rel_path, 1, length(?2)) = ?2)
+)
+SELECT rel_path, symbol_name, symbol_tail, trait_name, chunk_kind,
+       start_line, end_line, def_line, part, part_count, token_count
+FROM ranked
+WHERE name_rn = 1
+ORDER BY (score IS NULL) ASC, score ASC, rel_path ASC, start_line ASC, chunk_id ASC";
 
 fn empty_name_result() -> NameSearchResult {
     NameSearchResult {
@@ -210,7 +272,11 @@ fn find_name_in_snapshot(
     list_limit: usize,
 ) -> Result<NameSearchResult, StoreError> {
     let path_prefix = scope.path_prefix.as_deref();
+    let Some(fts_query) = escape_fts5_term(normalized) else {
+        return Ok(empty_name_result());
+    };
 
+    let mut winning = None;
     for (tier, rows_sql, count_sql) in [
         (
             MatchTier::ExactFull,
@@ -228,34 +294,84 @@ fn find_name_in_snapshot(
             rows_sql,
             count_sql,
             query: normalized,
+            fts_query: &fts_query,
             path_prefix,
             code_limit,
             list_limit,
         };
         if let Some(result) = query_name_tier(connection, &tier_query)? {
-            return Ok(result);
+            winning = Some(result);
+            break;
         }
     }
 
-    if normalized.chars().count() >= 3 {
-        let Some(match_query) = escape_fts5_term(normalized) else {
-            return Ok(empty_name_result());
-        };
+    if winning.is_none() && normalized.chars().count() >= 3 {
         let tier_query = NameTierQuery {
             tier: MatchTier::PartialName,
             rows_sql: PARTIAL_ROWS_SQL,
             count_sql: PARTIAL_COUNT_SQL,
-            query: &match_query,
+            query: &fts_query,
+            fts_query: &fts_query,
             path_prefix,
             code_limit,
             list_limit,
         };
         if let Some(result) = query_name_tier(connection, &tier_query)? {
-            return Ok(result);
+            winning = Some(result);
         }
     }
 
+    if let Some(mut result) = winning {
+        if normalized.chars().count() >= 3 {
+            attach_other_names(connection, &mut result, &fts_query, path_prefix, list_limit)?;
+        }
+        return Ok(result);
+    }
+
     Ok(empty_name_result())
+}
+
+fn attach_other_names(
+    connection: &Connection,
+    result: &mut NameSearchResult,
+    fts_query: &str,
+    path_prefix: Option<&str>,
+    list_limit: usize,
+) -> Result<(), StoreError> {
+    let excluded: BTreeSet<String> = result
+        .top_pieces
+        .iter()
+        .filter_map(|piece| piece.info.symbol_name.clone())
+        .chain(
+            result
+                .overflow
+                .iter()
+                .filter_map(|info| info.symbol_name.clone()),
+        )
+        .collect();
+
+    let mut stmt = connection.prepare(OTHER_NAMES_SQL).map_err(map_sqlite)?;
+    let rows = stmt
+        .query_map(params![fts_query, path_prefix], map_piece_info)
+        .map_err(map_sqlite)?;
+    let mut other_names = Vec::new();
+    let mut total_other = 0u64;
+    for row in rows {
+        let info = row.map_err(map_sqlite)?;
+        let Some(symbol_name) = info.symbol_name.as_deref() else {
+            continue;
+        };
+        if excluded.contains(symbol_name) {
+            continue;
+        }
+        total_other = total_other.saturating_add(1);
+        if other_names.len() < list_limit {
+            other_names.push(info);
+        }
+    }
+    result.other_names_more = total_other.saturating_sub(other_names.len() as u64);
+    result.other_names = other_names;
+    Ok(())
 }
 
 struct NameTierQuery<'a> {
@@ -263,6 +379,7 @@ struct NameTierQuery<'a> {
     rows_sql: &'a str,
     count_sql: &'a str,
     query: &'a str,
+    fts_query: &'a str,
     path_prefix: Option<&'a str>,
     code_limit: usize,
     list_limit: usize,
@@ -298,7 +415,13 @@ fn query_name_tier(
     let mut stmt = connection.prepare(request.rows_sql).map_err(map_sqlite)?;
     let rows = stmt
         .query_map(
-            params![request.query, request.path_prefix, code_limit, row_cap],
+            params![
+                request.query,
+                request.path_prefix,
+                code_limit,
+                row_cap,
+                request.fts_query
+            ],
             map_name_row,
         )
         .map_err(map_sqlite)?;
@@ -345,4 +468,76 @@ fn query_name_tier(
 
 fn invalid_count(count: i64) -> StoreError {
     StoreError::Backend(format!("search returned invalid match count {count}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::SqliteIndexStore;
+    use crate::test_support::TestDir;
+    use rusqlite::types::Value;
+
+    #[test]
+    fn ranked_name_queries_materialize_fts_scores_once() {
+        let dir = TestDir::new("vethal-sqlite-search-unit", "materialized-fts-scores");
+        let store = SqliteIndexStore::open(dir.path().join("index-v1.db"), "/project/vethal")
+            .expect("open SQLite store");
+        let connection = store.open_reader().expect("open reader");
+        for (label, sql, values) in [
+            (
+                "ExactFull",
+                EXACT_FULL_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "ExactShort",
+                EXACT_SHORT_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "PartialName",
+                PARTIAL_ROWS_SQL,
+                vec![
+                    Value::Text("q".into()),
+                    Value::Null,
+                    Value::Integer(1),
+                    Value::Integer(1),
+                    Value::Text("q".into()),
+                ],
+            ),
+            (
+                "OtherNames",
+                OTHER_NAMES_SQL,
+                vec![Value::Text("q".into()), Value::Null],
+            ),
+        ] {
+            let mut stmt = connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare query plan");
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(values.iter()), |row| {
+                    row.get::<_, String>(3)
+                })
+                .expect("query plan rows");
+            let plan: Vec<String> = rows
+                .collect::<Result<_, _>>()
+                .expect("collect query plan rows");
+            assert!(
+                plan.iter().any(|line| line == "MATERIALIZE fts_scores"),
+                "{label} must materialize fts_scores once: {plan:?}"
+            );
+        }
+    }
 }
