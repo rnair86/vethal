@@ -343,14 +343,22 @@ fn pack_code_piece(
         let remaining = max_tokens.saturating_sub(*used_tokens);
         let truncated = truncate_code_to_budget(&piece.code, remaining, cached.language);
         let tokens = estimate_tokens(truncated.len(), cached.language);
-        *used_tokens = used_tokens.saturating_add(tokens);
-        matches.push(SearchMatch {
-            info: piece.info,
-            code: Some(truncated),
-            truncated: true,
-            stale: false,
-            worktree_modified,
-        });
+        if *used_tokens == 0 || tokens <= remaining {
+            *used_tokens = used_tokens.saturating_add(tokens);
+            matches.push(SearchMatch {
+                info: piece.info,
+                code: Some(truncated),
+                truncated: true,
+                stale: false,
+                worktree_modified,
+            });
+        } else {
+            demoted.push(OverflowItem {
+                info: piece.info,
+                stale: false,
+                worktree_modified,
+            });
+        }
     } else if used_tokens
         .checked_add(piece.info.token_count)
         .is_some_and(|total| total <= max_tokens)
@@ -1292,6 +1300,61 @@ mod tests {
         assert_eq!(reply.estimated_tokens, 20);
         assert_eq!(reply.overflow.len(), DEFAULT_LIST_LIMIT);
         assert_eq!(reply.total_matches, 8);
+        assert!(reply.hint.is_some());
+    }
+
+    #[test]
+    fn stale_match_exactly_filling_budget_stays_in_matches() {
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactShort,
+            total_matches: 1,
+            top_pieces: vec![piece("src/s0.rs", "S::hit", 1, 2, "old", 5)],
+            overflow: Vec::new(),
+            other_names: Vec::new(),
+            other_names_more: 0,
+        };
+        let store = SearchStore::new(&["src/s0.rs"], name_result);
+        let freshness = FakeFreshness::new(&[("src/s0.rs", FileFreshness::Stale)]);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("hit", 20)).unwrap();
+
+        assert_eq!(reply.matches.len(), 1);
+        assert!(reply.matches[0].stale);
+        assert_eq!(reply.matches[0].code, None);
+        assert_eq!(reply.estimated_tokens, 20);
+        assert!(reply.overflow.is_empty());
+        assert_eq!(reply.total_matches, 1);
+        assert_eq!(reply.hint, None);
+    }
+
+    #[test]
+    fn oversized_first_match_is_demoted_when_remaining_budget_cannot_fit_line_one() {
+        let first_line = "0123456789012345678901234567";
+        let code = format!("{first_line}\nshort");
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactFull,
+            total_matches: 2,
+            top_pieces: vec![
+                piece("src/stale.rs", "S::hit", 1, 2, "old", 5),
+                piece("src/fresh.rs", "F::hit", 5, 6, &code, 50),
+            ],
+            overflow: Vec::new(),
+            other_names: Vec::new(),
+            other_names_more: 0,
+        };
+        let store = SearchStore::new(&["src/stale.rs", "src/fresh.rs"], name_result);
+        let freshness = FakeFreshness::new(&[("src/stale.rs", FileFreshness::Stale)]);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("hit", 25)).unwrap();
+
+        assert_eq!(reply.matches.len(), 1);
+        assert!(reply.matches[0].stale);
+        assert_eq!(reply.estimated_tokens, 20);
+        assert!(reply.estimated_tokens <= 25);
+        assert_eq!(reply.overflow.len(), 1);
+        assert_eq!(reply.overflow[0].info.rel_path, "src/fresh.rs");
+        assert!(!reply.overflow[0].stale);
+        assert_eq!(reply.total_matches, 2);
         assert!(reply.hint.is_some());
     }
 
