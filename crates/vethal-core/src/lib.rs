@@ -2,9 +2,12 @@
 
 pub mod domain;
 pub mod error;
+pub mod freshness;
 pub mod lock;
+pub mod outline;
 pub mod paths;
 pub mod query;
+pub mod search;
 pub mod skip;
 pub mod split;
 pub mod store;
