@@ -1,0 +1,9 @@
+Run at 01/02/2027 01:26:01.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running tests\sqlite_short_reply.rs (target\debug\build\vethal-sqlite/55ddd5d20389f81a\out\sqlite_short_reply-55ddd5d20389f81a.exe)
+
+running 1 test
+test short_reply_search_and_outline_use_sqlite_results_with_freshness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.06s
+

@@ -1,0 +1,33 @@
+# Verification Evidence: Issue #28 Short Reply packing with freshness seam
+
+### Run 2027-01-02T062559Z
+- Revision: `0fdff96ab419a5c32ea85a24f6c565ba4a910ca4` (clean; `git status --porcelain` empty)
+- Environment: local Windows, D: drive worktree `D:\Projects\Vethal\.worktrees\Vethal\issue-28-short-replies`, Cargo 1.101.0 / rustc 1.101.0, offline builds (`--offline`), test indexes under worktree `target/` on D:
+- Execution: `run-proof.ps1` ran each scenario's targeted `cargo test --offline` command, then `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, and full `cargo test --offline`.
+- Artifacts: `2027-01-02T062559Z/run-proof.ps1`, `2027-01-02T062559Z/context-git.log`, scenario logs below.
+
+| Criterion | Scenario | Expected | Observed | Evidence | Status |
+|---|---|---|---|---|---|
+| AC1 | 12-hit named tier with default 3000-token budget | Stops at winning tier, <=5 code matches, <=5 overflow, total 12, hint, other_names from store | ExactShort, 5 matches, 5 overflow, total 12, hint present, other_names + other_names_more preserved, freshness cached 1 call per distinct path | `2027-01-02T062559Z/ac1-short-reply-search.log` (1 passed) | pass |
+| AC1 (integration) | Real SQLite store exact-short search with mixed freshness | Same Short Reply shape over `SqliteIndexStore` | ExactShort tier, total 6 after deleted drop, 4 matches, 2 overflow, hint present | `2027-01-02T062559Z/ac3-freshness-sqlite.log` (1 passed) | pass |
+| AC2 | Oversized first code match truncation (multi-line, line-1-only-over-budget, and remaining-budget demotion) | `truncated: true`, code ends at line boundary within budget (at least line 1 when no tokens used), full `start_line..=end_line` kept, later fits packed; demote when stale metadata leaves remaining budget below line 1 | Test 1: prefix `0123456789`, truncated true, range 10..=14 kept, next match fit, third demoted. Test 2: first line returned unchanged when line 1 alone exceeds budget and nothing used yet. Test 3: after stale metadata, first code match line 1 exceeds remaining budget so it is demoted to overflow | `2027-01-02T062559Z/ac2-oversized-truncation.log` (3 passed) | pass |
+| AC3 | Mixed Deleted + Stale + WorktreeModified + Fresh top, overflow, and other_names results | Deleted omitted and total decremented; Stale `code: None`, `stale: true`; Worktree keeps code and `worktree_modified: true`; deleted other_names dropped; stale/worktree other_names carry flags | All flags/code values and total 10->8 matched; estimated tokens 20+10+12=42; freshness called once per unique path; other_names contain stale (`stale: true`), worktree (`worktree_modified: true`), and fresh (both false) entries | `2027-01-02T062559Z/ac3-freshness-search.log` (1 passed) | pass |
+| AC3 (integration) | SQLite store + freshness map Deleted/Stale/WorktreeModified | Deleted absent, stale no code, worktree/fresh code present, other_names flags retained | f0 deleted absent/total decremented; f1 stale code None; f2 worktree flag with code; f3/f4 fresh code; f5/f6 overflow; SQLite other_names expose stale extra with stale true and worktree extra with worktree_modified true | `2027-01-02T062559Z/ac3-freshness-sqlite.log` (1 passed) | pass |
+| AC4 | WordSearch fallback fills budget without stop-word stripping, punctuation tokenization, >5 matches, overflow cap, freshness and truncation | `find_name` 0 -> WordSearch; terms keep `the`, `of`, NFC, whole tokens; 6 of 10 matches fit with budget 60 (not capped at 5), 4 overflow; freshness/truncation edge cases | 9 filtered word-search tests passed including fallback budget fill, tokenization, mixed freshness/first-only truncation, all-deleted empty reply, stale budget demotion, overflow cap, >10 deleted fetched rows fallthrough with a canned WordSearch result, and deleted fetched rows with no WordSearch matches | `2027-01-02T062559Z/ac4-word-search.log` (9 passed) | pass |
+| AC4 (integration) | Real SQLite word-search fallback | No name match -> WordSearch returns SQLite word match | WordSearch tier, 1 match, code returned, empty overflow/other_names | `2027-01-02T062559Z/ac4-word-search-sqlite.log` (1 passed) | pass |
+| AC5 | Outline indexed fresh/stale/worktree, deleted, .env skipped Secret, missing/not-yet-indexed, errors | Indexed flags correct; Deleted -> NotIndexed false without outline load; `.env` -> Skipped Secret; missing false, pending true; errors propagate | All 7 outline unit tests passed; SQLite integration also verified Indexed, Deleted NotIndexed false, and Skipped Secret via fake inspector | `2027-01-02T062559Z/ac5-outline.log` (7 passed) and ac3-freshness-sqlite.log | pass |
+| Edge cases | Budget packing/demotion, overflow cap, stale budget demotion, remaining-budget truncation, all-deleted fallthrough (>10 fetched deleted rows), exact max boundary, stale no fallthrough, missing record, store errors | Deterministic packing within `max_tokens` ceiling and error propagation | All 23 `search::tests` passed, including stale matches demoted to overflow when over budget, stale-then-oversized truncation using remaining budget, stale exact-budget retention, remaining-budget demotion, exact remaining-budget truncation, exact `token_count == max_tokens` untruncated match, >10 deleted fetched named rows falling through to WordSearch (fake store with canned WordSearch result), and WordSearch overflow capped at 5; SQLite integration covers 12 deleted hits from one file falling through to empty WordSearch (`sqlite_short_reply` 3 passed in full log) | `2027-01-02T062559Z/edge-search-cases.log` (23 passed), `check-full-tests.log` | pass |
+| Core independence | `vethal-core` manifest and dependency tree | No SQLite, model runtime, or MCP dependency | Dependencies are sha2, tree-sitter, tree-sitter-rust, unicode-normalization only; dev serde_json | `2027-01-02T062559Z/core-independence.log` | pass |
+| Quality gate | fmt, clippy, full workspace tests on Windows | All exit 0 | `cargo fmt --check` clean; clippy `-D warnings` clean; full `cargo test --offline`: 329 passed, 0 failed (vethal 52, vethal-core 187, vethal-sqlite 90) | `2027-01-02T062559Z/check-fmt.log`, `check-clippy.log`, `check-full-tests.log` | pass |
+
+Verification: Verified
+Passed: 11 | Failed: 0 | Not run: 0
+
+## Limitations
+- Freshness checks are tested through fakes (`FakeFreshness`, `MapFreshness`) and `NoopFreshnessChecker`; real disk/worktree freshness I/O (`DiskFreshnessChecker`), background refresh queue, MCP JSON serialization, and language/kind filter validation are out of scope for #28 (Milestones 1.5/2.2).
+- Unit tests validate packing/truncation/outline against fake stores plus a focused SQLite integration test; full search-quality/latency gates are separate issue #32.
+
+
+
+
+

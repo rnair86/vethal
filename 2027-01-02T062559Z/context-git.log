@@ -1,0 +1,8 @@
+Run at 01/02/2027 01:26:00.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+0fdff96ab419a5c32ea85a24f6c565ba4a910ca4
+0fdff96 feat(core): carry freshness flags on other matching names (#28)
+316d4f6 fix(core): fall through when all fetched named matches are deleted (#28)
+d6b2e51 test(core): cover exact remaining-budget truncation boundary (#28)
+d77b77f fix(core): demote oversized match when stale tokens exhaust budget (#28)
+7ef152a fix(core): enforce token budget for stale matches and truncation (#28)
+6237933 feat(core): implement short reply packing with freshness seam (#28)

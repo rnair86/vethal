@@ -1,0 +1,21 @@
+Run at 01/02/2027 01:26:02.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 7 tests
+test outline::tests::indexed_deleted_file_returns_not_indexed_without_loading_outline ... ok
+test outline::tests::indexed_stale_file_returns_metadata_marked_stale ... ok
+test outline::tests::indexed_worktree_modified_file_returns_flag ... ok
+test outline::tests::unindexed_not_found_and_not_yet_indexed_map_to_existence_flag ... ok
+test outline::tests::indexed_fresh_file_returns_outline_without_skip_inspection ... ok
+test outline::tests::unindexed_secret_file_reports_skip_reason ... ok
+test outline::tests::store_and_inspector_errors_propagate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 179 filtered out; finished in 0.00s
+
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/64f5d815b163a4a5\out\rust_splitter_fixtures-64f5d815b163a4a5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

@@ -1,0 +1,23 @@
+Run at 01/02/2027 01:26:02.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 9 tests
+test search::tests::word_search_terms_split_punctuation_keep_whole_tokens_and_stop_words ... ok
+test search::tests::deleted_fetched_rows_with_more_or_live_tail_hits_fall_through_to_word_search ... ok
+test search::tests::stale_name_match_does_not_fall_through_to_word_search ... ok
+test search::tests::word_search_all_deleted_returns_empty_reply ... ok
+test search::tests::all_deleted_name_matches_fall_through_to_word_search ... ok
+test search::tests::all_deleted_fetched_rows_without_word_matches_return_empty_word_search_reply ... ok
+test search::tests::word_search_applies_freshness_and_truncates_only_first_oversized_match ... ok
+test search::tests::word_search_fallback_fills_budget_without_five_code_cap_and_keeps_stop_words ... ok
+test search::tests::word_search_budgets_stale_matches_and_caps_overflow_at_five ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 177 filtered out; finished in 0.00s
+
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/64f5d815b163a4a5\out\rust_splitter_fixtures-64f5d815b163a4a5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

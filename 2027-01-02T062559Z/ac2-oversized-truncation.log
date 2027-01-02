@@ -1,0 +1,17 @@
+Run at 01/02/2027 01:26:00.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running unittests src\lib.rs (target\debug\build\vethal-core/50834693e43f11e2\out\vethal_core-50834693e43f11e2.exe)
+
+running 3 tests
+test search::tests::oversized_first_match_truncates_at_line_boundary_and_keeps_full_range ... ok
+test search::tests::oversized_first_match_is_demoted_when_remaining_budget_cannot_fit_line_one ... ok
+test search::tests::oversized_first_line_alone_still_returns_at_least_line_one ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 183 filtered out; finished in 0.00s
+
+     Running tests\rust_splitter_fixtures.rs (target\debug\build\vethal-core/64f5d815b163a4a5\out\rust_splitter_fixtures-64f5d815b163a4a5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
