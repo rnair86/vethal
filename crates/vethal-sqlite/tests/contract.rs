@@ -37,6 +37,11 @@ fn delete_and_rebuild_equivalence() {
 }
 
 #[test]
+fn name_tie_breaks_and_other_names() {
+    store_contract::assert_name_tie_breaks_and_other_names(open_sqlite, temp_root());
+}
+
+#[test]
 fn concurrent_read_write_consistency() {
     store_contract::assert_concurrent_read_write_consistency(
         open_sqlite,

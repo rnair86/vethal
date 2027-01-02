@@ -872,3 +872,659 @@ fn find_name_overflow_does_not_require_code_bodies() {
     assert!(no_code.top_pieces.is_empty());
     assert_eq!(no_code.overflow.len(), 3);
 }
+
+#[test]
+fn find_name_exact_full_ranks_by_bm25_before_path() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-exact-full-bm25");
+    let store = open_store(&dir);
+    let early_rel = "src/a.rs";
+    let late_rel = "src/z/needle.rs";
+    let early = piece(
+        early_rel,
+        Some("needle"),
+        "function",
+        1,
+        2,
+        "fn needle() {}\n",
+        "needle fn",
+    );
+    let late = piece(
+        late_rel,
+        Some("needle"),
+        "function",
+        1,
+        2,
+        "fn needle() {}\n",
+        "needle fn",
+    );
+    insert_file(&store, early_rel, &[early], "early");
+    insert_file(&store, late_rel, &[late], "late");
+
+    let result = store
+        .find_name("needle", &Scope::default(), 5, 5)
+        .expect("exact full bm25");
+    assert_eq!(result.tier, MatchTier::ExactFull);
+    assert_eq!(result.total_matches, 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![late_rel, early_rel],
+        "higher BM25 match must rank before alphabetically earlier path"
+    );
+}
+
+#[test]
+fn find_name_exact_short_ranks_by_bm25_before_path() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-exact-short-bm25");
+    let store = open_store(&dir);
+    let early_rel = "src/a.rs";
+    let late_rel = "src/z/new.rs";
+    let early = piece(
+        early_rel,
+        Some("Alpha::new"),
+        "method",
+        1,
+        2,
+        "fn new() {}\n",
+        "Alpha new fn",
+    );
+    let late = piece(
+        late_rel,
+        Some("Zeta::new"),
+        "method",
+        1,
+        2,
+        "fn new() {}\n",
+        "Zeta new fn",
+    );
+    insert_file(&store, early_rel, &[early], "early");
+    insert_file(&store, late_rel, &[late], "late");
+
+    let result = store
+        .find_name("new", &Scope::default(), 5, 5)
+        .expect("exact short bm25");
+    assert_eq!(result.tier, MatchTier::ExactShort);
+    assert_eq!(result.total_matches, 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![late_rel, early_rel],
+        "higher BM25 match must rank before alphabetically earlier path"
+    );
+}
+
+#[test]
+fn find_name_partial_name_ranks_by_bm25_before_path() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-partial-bm25");
+    let store = open_store(&dir);
+    let early_rel = "src/a.rs";
+    let late_rel = "src/z/parse.rs";
+    let early = piece(
+        early_rel,
+        Some("parse_one"),
+        "function",
+        1,
+        2,
+        "fn parse_one() {}\n",
+        "parse_one parse one fn",
+    );
+    let late = piece(
+        late_rel,
+        Some("parse_two"),
+        "function",
+        1,
+        2,
+        "fn parse_two() {}\n",
+        "parse_two parse two fn",
+    );
+    insert_file(&store, early_rel, &[early], "early");
+    insert_file(&store, late_rel, &[late], "late");
+
+    let result = store
+        .find_name("parse", &Scope::default(), 5, 5)
+        .expect("partial name bm25");
+    assert_eq!(result.tier, MatchTier::PartialName);
+    assert_eq!(result.total_matches, 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![late_rel, early_rel],
+        "higher BM25 partial match must rank before alphabetically earlier path"
+    );
+}
+
+#[test]
+fn find_name_preserves_unscored_exact_matches_after_scored_matches() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-unscored");
+    let store = open_store(&dir);
+    let early_rel = "src/a.rs";
+    let late_rel = "src/z.rs";
+    let early = piece(
+        early_rel,
+        Some("Alpha::new"),
+        "method",
+        1,
+        2,
+        "fn new() {}\n",
+        "Alpha new fn",
+    );
+    let late = piece(
+        late_rel,
+        Some("Zeta::new"),
+        "method",
+        1,
+        2,
+        "fn new() {}\n",
+        "Zeta new fn",
+    );
+    insert_file(&store, early_rel, &[early], "early");
+    insert_file(&store, late_rel, &[late], "late");
+    let conn = rusqlite::Connection::open(dir.path().join("index-v1.db"))
+        .expect("open raw test connection");
+    let deleted = conn
+        .execute(
+            "DELETE FROM chunks_fts
+             WHERE rowid = (
+                 SELECT c.chunk_id
+                 FROM chunks c
+                 JOIN files f ON f.file_id = c.file_id
+                 WHERE f.rel_path = ?1
+                 LIMIT 1
+             )",
+            rusqlite::params![early_rel],
+        )
+        .expect("remove one chunks_fts hit");
+    assert_eq!(deleted, 1);
+
+    let result = store
+        .find_name("new", &Scope::default(), 5, 5)
+        .expect("unscored exact short");
+    assert_eq!(result.tier, MatchTier::ExactShort);
+    assert_eq!(result.total_matches, 2);
+    assert_eq!(result.top_pieces.len(), 2);
+    let paths: Vec<&str> = result
+        .top_pieces
+        .iter()
+        .map(|piece| piece.info.rel_path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![late_rel, early_rel],
+        "FTS-scored exact match ranks first and the unscored exact match is preserved (NULLS LAST)"
+    );
+}
+
+#[test]
+fn find_name_lists_distinct_other_names_with_bm25_representative_and_counts() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-other-names");
+    let store = open_store(&dir);
+    let main_rel = "src/main.rs";
+    let parse_low = piece(
+        main_rel,
+        Some("parse_low"),
+        "function",
+        1,
+        2,
+        "fn parse_low() {}\n",
+        "parse_low parse low fn",
+    );
+    let parse_low_a_main = piece(
+        main_rel,
+        Some("parse_low_a"),
+        "function",
+        10,
+        11,
+        "fn parse_low_a() { parse_low(); }\n",
+        "parse_low_a parse low a parse_low call",
+    );
+    let parse_low_a_aaa = piece(
+        "src/aaa.rs",
+        Some("parse_low_a"),
+        "function",
+        1,
+        2,
+        "fn parse_low_a() {}\n",
+        "parse_low_a parse low a fn",
+    );
+    let mut main_pieces = vec![parse_low, parse_low_a_main];
+    for (index, suffix) in ['b', 'c', 'd', 'e', 'f', 'g'].into_iter().enumerate() {
+        let symbol = format!("parse_low_{suffix}");
+        let start_line = 20 + (index as u32) * 10;
+        let code = format!("fn {symbol}() {{}}\n");
+        let tokenized = format!("parse_low_{suffix} parse low {suffix} fn");
+        main_pieces.push(piece(
+            main_rel,
+            Some(&symbol),
+            "function",
+            start_line,
+            start_line + 1,
+            &code,
+            &tokenized,
+        ));
+    }
+    insert_file(&store, main_rel, &main_pieces, "main");
+    insert_file(&store, "src/aaa.rs", &[parse_low_a_aaa], "aaa");
+
+    let result = store
+        .find_name("parse_low", &Scope::default(), 5, 5)
+        .expect("other names with duplicate");
+    assert_eq!(result.tier, MatchTier::ExactFull);
+    assert_eq!(result.total_matches, 1);
+    assert_eq!(result.top_pieces.len(), 1);
+    assert_eq!(
+        result.top_pieces[0].info.symbol_name.as_deref(),
+        Some("parse_low")
+    );
+    assert_eq!(result.other_names.len(), 5);
+    assert_eq!(result.other_names_more, 2);
+    let names: Vec<&str> = result
+        .other_names
+        .iter()
+        .map(|info| info.symbol_name.as_deref().expect("named other piece"))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "parse_low_a",
+            "parse_low_b",
+            "parse_low_c",
+            "parse_low_d",
+            "parse_low_e"
+        ]
+    );
+    assert_eq!(
+        result.other_names[0].rel_path, main_rel,
+        "higher-BM25 duplicate must represent parse_low_a"
+    );
+    assert_eq!(result.other_names[0].start_line, 10);
+    assert!(
+        result
+            .other_names
+            .iter()
+            .all(|info| info.symbol_name.as_deref() != Some("parse_low")),
+        "the winning exact symbol must not appear in other_names"
+    );
+}
+
+#[test]
+fn find_name_other_names_respects_scope_and_list_limit() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-other-names-scope");
+    let store = open_store(&dir);
+    let main_rel = "src/main/parse.rs";
+    let other_rel = "src/other/parse.rs";
+    let main_pieces = vec![
+        piece(
+            main_rel,
+            Some("parse_low"),
+            "function",
+            1,
+            2,
+            "fn parse_low() {}\n",
+            "parse_low parse low fn",
+        ),
+        piece(
+            main_rel,
+            Some("parse_low_a"),
+            "function",
+            10,
+            11,
+            "fn parse_low_a() {}\n",
+            "parse_low_a parse low a fn",
+        ),
+        piece(
+            main_rel,
+            Some("parse_low_b"),
+            "function",
+            20,
+            21,
+            "fn parse_low_b() {}\n",
+            "parse_low_b parse low b fn",
+        ),
+        piece(
+            main_rel,
+            Some("parse_low_c"),
+            "function",
+            30,
+            31,
+            "fn parse_low_c() {}\n",
+            "parse_low_c parse low c fn",
+        ),
+    ];
+    let other_pieces = vec![
+        piece(
+            other_rel,
+            Some("parse_low"),
+            "function",
+            1,
+            2,
+            "fn parse_low_other() {}\n",
+            "parse_low parse low other fn",
+        ),
+        piece(
+            other_rel,
+            Some("parse_low_d"),
+            "function",
+            10,
+            11,
+            "fn parse_low_d() {}\n",
+            "parse_low_d parse low d fn",
+        ),
+        piece(
+            other_rel,
+            Some("parse_low_e"),
+            "function",
+            20,
+            21,
+            "fn parse_low_e() {}\n",
+            "parse_low_e parse low e fn",
+        ),
+    ];
+    insert_file(&store, main_rel, &main_pieces, "main");
+    insert_file(&store, other_rel, &other_pieces, "other");
+
+    let scoped = Scope {
+        path_prefix: Some("src/main".to_string()),
+        ..Scope::default()
+    };
+    let limited = store
+        .find_name("parse_low", &scoped, 5, 1)
+        .expect("scoped limited other names");
+    assert_eq!(limited.tier, MatchTier::ExactFull);
+    assert_eq!(limited.total_matches, 1);
+    assert_eq!(limited.top_pieces[0].info.rel_path, main_rel);
+    assert_eq!(limited.other_names.len(), 1);
+    assert_eq!(
+        limited.other_names[0].symbol_name.as_deref(),
+        Some("parse_low_a")
+    );
+    assert_eq!(limited.other_names[0].rel_path, main_rel);
+    assert_eq!(limited.other_names_more, 2);
+
+    let all_scoped = store
+        .find_name("parse_low", &scoped, 5, 5)
+        .expect("scoped all other names");
+    let names: Vec<&str> = all_scoped
+        .other_names
+        .iter()
+        .map(|info| info.symbol_name.as_deref().expect("named other"))
+        .collect();
+    assert_eq!(names, vec!["parse_low_a", "parse_low_b", "parse_low_c"]);
+    assert!(all_scoped.other_names_more == 0);
+    assert!(
+        all_scoped
+            .other_names
+            .iter()
+            .all(|info| info.rel_path == main_rel),
+        "other_names must respect path_prefix scope"
+    );
+
+    let count_only_list = store
+        .find_name("parse_low", &scoped, 5, 0)
+        .expect("list_limit zero still counts other names");
+    assert!(count_only_list.other_names.is_empty());
+    assert_eq!(count_only_list.other_names_more, 3);
+
+    let unscoped = store
+        .find_name("parse_low", &Scope::default(), 5, 5)
+        .expect("unscoped other names");
+    assert_eq!(unscoped.total_matches, 2);
+    let names: Vec<&str> = unscoped
+        .other_names
+        .iter()
+        .map(|info| info.symbol_name.as_deref().expect("named other"))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "parse_low_a",
+            "parse_low_b",
+            "parse_low_c",
+            "parse_low_d",
+            "parse_low_e"
+        ]
+    );
+    assert_eq!(unscoped.other_names_more, 0);
+}
+
+#[test]
+fn find_name_other_names_safely_escapes_punctuation_quotes_and_operators() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-other-names-escaping");
+    let store = open_store(&dir);
+    let rel = "src/punct.rs";
+    let pieces = vec![
+        piece(rel, Some("A::b"), "function", 1, 2, "fn b() {}\n", "A b fn"),
+        piece(
+            rel,
+            Some("A::b_extra"),
+            "function",
+            5,
+            6,
+            "fn b_extra() {}\n",
+            "A b extra fn",
+        ),
+        piece(
+            rel,
+            Some("foo\"bar"),
+            "function",
+            10,
+            11,
+            "fn foo_bar() {}\n",
+            "foo bar fn",
+        ),
+        piece(
+            rel,
+            Some("foo\"bar_extra"),
+            "function",
+            15,
+            16,
+            "fn foo_bar_extra() {}\n",
+            "foo bar extra fn",
+        ),
+        piece(rel, Some(":::"), "function", 20, 21, "fn p() {}\n", "p fn"),
+        piece(
+            rel,
+            Some("Type::ab"),
+            "method",
+            25,
+            26,
+            "fn ab() {}\n",
+            "Type ab fn",
+        ),
+        piece(
+            rel,
+            Some("Alphabet::go"),
+            "method",
+            30,
+            31,
+            "fn go() {}\n",
+            "Alphabet go fn",
+        ),
+        piece(
+            rel,
+            Some("NOT::thing"),
+            "function",
+            35,
+            36,
+            "fn thing() {}\n",
+            "NOT thing fn",
+        ),
+    ];
+    insert_file(&store, rel, &pieces, "punct");
+
+    let a_b = store
+        .find_name("A::b", &Scope::default(), 5, 5)
+        .expect("A::b exact with other names");
+    assert_eq!(a_b.tier, MatchTier::ExactFull);
+    assert_eq!(a_b.total_matches, 1);
+    assert_eq!(a_b.other_names.len(), 1);
+    assert_eq!(
+        a_b.other_names[0].symbol_name.as_deref(),
+        Some("A::b_extra")
+    );
+    assert_eq!(a_b.other_names_more, 0);
+
+    let quoted = store
+        .find_name("foo\"bar", &Scope::default(), 5, 5)
+        .expect("quoted exact with other names");
+    assert_eq!(quoted.tier, MatchTier::ExactFull);
+    assert_eq!(quoted.total_matches, 1);
+    assert_eq!(quoted.other_names.len(), 1);
+    assert_eq!(
+        quoted.other_names[0].symbol_name.as_deref(),
+        Some("foo\"bar_extra")
+    );
+    assert_eq!(quoted.other_names_more, 0);
+
+    let punctuation_only = store
+        .find_name(":::", &Scope::default(), 5, 5)
+        .expect("punctuation-only unscored exact");
+    assert_eq!(punctuation_only.tier, MatchTier::ExactFull);
+    assert_eq!(punctuation_only.total_matches, 1);
+    assert_eq!(punctuation_only.top_pieces.len(), 1);
+    assert_eq!(
+        punctuation_only.top_pieces[0].info.symbol_name.as_deref(),
+        Some(":::")
+    );
+    assert!(punctuation_only.other_names.is_empty());
+    assert_eq!(punctuation_only.other_names_more, 0);
+
+    let two_chars = store
+        .find_name("ab", &Scope::default(), 5, 5)
+        .expect("two-char query skips trigram other names");
+    assert_eq!(two_chars.tier, MatchTier::ExactShort);
+    assert_eq!(
+        two_chars.top_pieces[0].info.symbol_name.as_deref(),
+        Some("Type::ab")
+    );
+    assert!(
+        two_chars.other_names.is_empty(),
+        "queries shorter than 3 chars must skip trigram other_names even when names contain the query"
+    );
+    assert_eq!(two_chars.other_names_more, 0);
+
+    let operator = store
+        .find_name("NOT", &Scope::default(), 5, 5)
+        .expect("operator query with other names");
+    assert_eq!(operator.tier, MatchTier::PartialName);
+    assert_eq!(operator.total_matches, 1);
+    assert_eq!(operator.other_names_more, 0);
+}
+
+#[test]
+fn find_name_reads_other_names_from_same_snapshot() {
+    let dir = TestDir::new("vethal-sqlite", "find-name-other-names-snapshot");
+    let store = Arc::new(open_store(&dir));
+    let rel = "src/race.rs";
+    let old_target = piece(
+        rel,
+        Some("target"),
+        "function",
+        1,
+        2,
+        "fn old_target() {}\n",
+        "target fn",
+    );
+    let old_other = piece(
+        rel,
+        Some("target_alpha"),
+        "function",
+        10,
+        11,
+        "fn old_other() {}\n",
+        "target alpha fn",
+    );
+    let new_target = piece(
+        rel,
+        Some("target"),
+        "function",
+        1,
+        2,
+        "fn new_target() {}\n",
+        "target fn",
+    );
+    let new_other = piece(
+        rel,
+        Some("target_beta"),
+        "function",
+        10,
+        11,
+        "fn new_other() {}\n",
+        "target beta fn",
+    );
+    let old_code = old_target.code.clone();
+    let new_code = new_target.code.clone();
+    store
+        .replace_file(
+            &file_record(rel, "old", 1),
+            &[old_target.clone(), old_other.clone()],
+        )
+        .expect("seed old generation");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let writer_store = Arc::clone(&store);
+    let writer_barrier = Arc::clone(&barrier);
+    let old_file = file_record(rel, "old", 1);
+    let new_file = file_record(rel, "new", 2);
+    let writer = std::thread::spawn(move || {
+        writer_barrier.wait();
+        for round in 0..600u32 {
+            if round % 2 == 0 {
+                writer_store
+                    .replace_file(&new_file, &[new_target.clone(), new_other.clone()])
+                    .expect("replace with new generation");
+            } else {
+                writer_store
+                    .replace_file(&old_file, &[old_target.clone(), old_other.clone()])
+                    .expect("replace with old generation");
+            }
+        }
+    });
+
+    barrier.wait();
+    let mut checks = 0usize;
+    while !writer.is_finished() || checks < 50 {
+        let result = store
+            .find_name("target", &Scope::default(), 1, 5)
+            .expect("concurrent find_name with other names");
+        assert_eq!(result.tier, MatchTier::ExactFull);
+        assert_eq!(result.total_matches, 1);
+        assert_eq!(result.top_pieces.len(), 1);
+        let code = result.top_pieces[0].code.as_str();
+        let other_names: Vec<&str> = result
+            .other_names
+            .iter()
+            .map(|info| info.symbol_name.as_deref().expect("named other"))
+            .collect();
+        if code == old_code {
+            assert_eq!(
+                other_names,
+                vec!["target_alpha"],
+                "old code must come from the same snapshot as old other_names"
+            );
+        } else if code == new_code {
+            assert_eq!(
+                other_names,
+                vec!["target_beta"],
+                "new code must come from the same snapshot as new other_names"
+            );
+        } else {
+            panic!("unexpected code body {code:?}");
+        }
+        assert_eq!(result.other_names_more, 0);
+        checks += 1;
+    }
+    writer.join().expect("writer thread finished");
+    assert!(checks >= 50);
+}
