@@ -175,6 +175,44 @@ fn short_reply_search_and_outline_use_sqlite_results_with_freshness() {
 }
 
 #[test]
+fn deleted_fetched_rows_with_more_than_ten_hits_fall_through_to_empty_word_search() {
+    let dir = TestDir::new("vethal-sqlite", "short-reply-deleted-window");
+    let store = open_store(&dir);
+    let pieces: Vec<PieceInput> = (0..12)
+        .map(|index| {
+            piece(
+                "src/gone.rs",
+                Some("Gone::parse"),
+                &format!("fn parse{index}() {{}}"),
+                "Gone parse fn",
+            )
+        })
+        .collect();
+    store
+        .replace_file(&file_record("src/gone.rs", "marker"), &pieces)
+        .expect("seed deleted-window file");
+    let freshness = MapFreshness(HashMap::from([(
+        "src/gone.rs".to_string(),
+        FileFreshness::Deleted,
+    )]));
+    let query = SearchQuery {
+        symbol: "parse".to_string(),
+        scope: Scope::default(),
+        max_tokens: 3_000,
+    };
+
+    let reply =
+        execute_symbol_search(&store, &freshness, &query).expect("run search after deleted window");
+
+    assert_eq!(reply.tier, MatchTier::WordSearch);
+    assert_eq!(reply.total_matches, 0);
+    assert!(reply.matches.is_empty());
+    assert!(reply.overflow.is_empty());
+    assert!(reply.other_names.is_empty());
+    assert_eq!(reply.hint, None);
+}
+
+#[test]
 fn word_search_fallback_returns_sqlite_matches_when_no_name_matches() {
     let dir = TestDir::new("vethal-sqlite", "short-reply-words");
     let store = open_store(&dir);

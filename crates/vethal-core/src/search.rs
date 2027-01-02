@@ -20,6 +20,7 @@ pub const DEFAULT_LIST_LIMIT: usize = 5;
 /// Maximum number of candidates requested from the word-search fallback.
 pub const WORD_SEARCH_CANDIDATE_LIMIT: usize = 30;
 
+/// Flat metadata token charge for a stale match (unproven estimate).
 const STALE_METADATA_TOKENS: u32 = 20;
 const NARROW_HINT: &str = "Narrow with a full Type::member name or pathPrefix.";
 
@@ -66,6 +67,10 @@ pub struct ShortReply {
     /// Winning Match Tier.
     pub tier: MatchTier,
     /// Total surviving matches in the winning tier.
+    ///
+    /// Named tiers subtract only deleted entries among the returned 5+5 rows;
+    /// WordSearch counts survivors among at most [`WORD_SEARCH_CANDIDATE_LIMIT`]
+    /// fetched candidates.
     pub total_matches: u64,
     /// Estimated tokens charged for returned matches.
     pub estimated_tokens: u32,
@@ -148,7 +153,7 @@ pub fn execute_symbol_search(
     let mut cache = FreshnessCache::new(store, freshness);
     if name_result.total_matches > 0 {
         let reply = pack_name_result(name_result, query, &mut cache)?;
-        if reply.total_matches > 0 {
+        if reply.total_matches > 0 && (!reply.matches.is_empty() || !reply.overflow.is_empty()) {
             return Ok(reply);
         }
     }
@@ -960,6 +965,134 @@ mod tests {
         assert!(reply.other_names.is_empty());
         assert_eq!(reply.other_names_more, 0);
         assert_eq!(store.search_words_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleted_fetched_rows_with_more_or_live_tail_hits_fall_through_to_word_search() {
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactShort,
+            total_matches: 12,
+            top_pieces: (0..5)
+                .map(|index| {
+                    piece(
+                        &format!("src/gone{index}.rs"),
+                        "Gone::parse",
+                        index + 1,
+                        index + 2,
+                        "gone",
+                        5,
+                    )
+                })
+                .collect(),
+            overflow: (5..10)
+                .map(|index| {
+                    piece_info(
+                        &format!("src/gone{index}.rs"),
+                        "Gone::parse",
+                        index + 1,
+                        index + 2,
+                        5,
+                    )
+                })
+                .collect(),
+            other_names: vec![piece_info("src/gone0.rs", "Gone::parse_more", 1, 2, 5)],
+            other_names_more: 2,
+        };
+        let word = piece("src/live.rs", "Live::parse", 1, 2, "live code", 8);
+        let files: Vec<String> = (0..10)
+            .map(|index| format!("src/gone{index}.rs"))
+            .chain(std::iter::once("src/live.rs".to_string()))
+            .collect();
+        let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+        let store = SearchStore::new(&file_refs, name_result).with_words(vec![word.clone()]);
+        let states: Vec<(&str, FileFreshness)> = files
+            .iter()
+            .filter(|path| path.ends_with(".rs") && *path != "src/live.rs")
+            .map(|path| (path.as_str(), FileFreshness::Deleted))
+            .collect();
+        let freshness = FakeFreshness::new(&states);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("parse", 1_000)).unwrap();
+
+        assert_eq!(reply.tier, MatchTier::WordSearch);
+        assert_eq!(reply.total_matches, 1);
+        assert_eq!(reply.matches.len(), 1);
+        assert_eq!(reply.matches[0].info, word.info);
+        assert!(reply.other_names.is_empty());
+        assert_eq!(reply.other_names_more, 0);
+        assert_eq!(store.search_words_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn all_deleted_fetched_rows_without_word_matches_return_empty_word_search_reply() {
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactShort,
+            total_matches: 12,
+            top_pieces: (0..5)
+                .map(|index| {
+                    piece(
+                        &format!("src/gone{index}.rs"),
+                        "Gone::parse",
+                        index + 1,
+                        index + 2,
+                        "gone",
+                        5,
+                    )
+                })
+                .collect(),
+            overflow: (5..10)
+                .map(|index| {
+                    piece_info(
+                        &format!("src/gone{index}.rs"),
+                        "Gone::parse",
+                        index + 1,
+                        index + 2,
+                        5,
+                    )
+                })
+                .collect(),
+            other_names: Vec::new(),
+            other_names_more: 0,
+        };
+        let files: Vec<String> = (0..10).map(|index| format!("src/gone{index}.rs")).collect();
+        let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+        let store = SearchStore::new(&file_refs, name_result);
+        let states: Vec<(&str, FileFreshness)> = files
+            .iter()
+            .map(|path| (path.as_str(), FileFreshness::Deleted))
+            .collect();
+        let freshness = FakeFreshness::new(&states);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("parse", 1_000)).unwrap();
+
+        assert_eq!(reply.tier, MatchTier::WordSearch);
+        assert_eq!(reply.total_matches, 0);
+        assert!(reply.matches.is_empty());
+        assert!(reply.overflow.is_empty());
+        assert_eq!(reply.hint, None);
+    }
+
+    #[test]
+    fn first_match_exactly_filling_budget_is_not_truncated() {
+        let code = "x".repeat(32);
+        let name_result = NameSearchResult {
+            tier: MatchTier::ExactFull,
+            total_matches: 1,
+            top_pieces: vec![piece("src/exact.rs", "Exact::hit", 1, 1, &code, 10)],
+            overflow: Vec::new(),
+            other_names: Vec::new(),
+            other_names_more: 0,
+        };
+        let store = SearchStore::new(&["src/exact.rs"], name_result);
+        let freshness = FakeFreshness::new(&[]);
+
+        let reply = execute_symbol_search(&store, &freshness, &query("hit", 10)).unwrap();
+
+        assert_eq!(reply.matches.len(), 1);
+        assert_eq!(reply.matches[0].code.as_deref(), Some(code.as_str()));
+        assert!(!reply.matches[0].truncated);
+        assert_eq!(reply.estimated_tokens, 10);
+        assert!(reply.overflow.is_empty());
     }
 
     #[test]
